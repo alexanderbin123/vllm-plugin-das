@@ -21,7 +21,7 @@
       "finish_time": "2026-12-11T15:50:39.985714+08:00",
       "source_run": "qwen38_gdn_sweep_20261211_154337",
       "h200_tps": 92.53,
-      "dcu_h200_pct": 49.77468906811622
+      "hcu_h200_pct": 49.77468906811622
     },
     {
       "completed": 4,
@@ -38,7 +38,7 @@
       "finish_time": "2026-12-11T15:52:28.725270+08:00",
       "source_run": "qwen38_gdn_sweep_20261211_154337",
       "h200_tps": 161.16,
-      "dcu_h200_pct": 40.40816142570051
+      "hcu_h200_pct": 40.40816142570051
     },
     {
       "completed": 8,
@@ -55,7 +55,7 @@
       "finish_time": "2026-12-11T15:54:31.606967+08:00",
       "source_run": "qwen38_gdn_sweep_20261211_154337",
       "h200_tps": 343.21,
-      "dcu_h200_pct": 36.640047122112456
+      "hcu_h200_pct": 36.640047122112456
     },
     {
       "completed": 16,
@@ -72,7 +72,7 @@
       "finish_time": "2026-12-11T15:56:58.648630+08:00",
       "source_run": "qwen38_gdn_sweep_20261211_154337",
       "h200_tps": 624.33,
-      "dcu_h200_pct": 28.437915798759192
+      "hcu_h200_pct": 28.437915798759192
     },
     {
       "completed": 32,
@@ -89,7 +89,7 @@
       "finish_time": "2026-12-11T16:00:04.085611+08:00",
       "source_run": "qwen38_gdn_sweep_20261211_154337",
       "h200_tps": 1054.38,
-      "dcu_h200_pct": 25.19742443002436
+      "hcu_h200_pct": 25.19742443002436
     },
     {
       "completed": 64,
@@ -106,7 +106,7 @@
       "finish_time": "2026-12-11T16:04:36.524309+08:00",
       "source_run": "qwen38_gdn_sweep_20261211_154337",
       "h200_tps": 1888.13,
-      "dcu_h200_pct": 18.670504053446134
+      "hcu_h200_pct": 18.670504053446134
     },
     {
       "completed": 128,
@@ -123,7 +123,7 @@
       "finish_time": "2026-12-11T16:39:24.899197+08:00",
       "source_run": "qwen38_gdn_c64_retry_20261211_162407",
       "h200_tps": 2216.5,
-      "dcu_h200_pct": 18.40678123895022
+      "hcu_h200_pct": 18.40678123895022
     }
   ],
   "c64_run_thermal_peaks_including_init_warmup": {
@@ -155,7 +155,7 @@
     "mean_tpot_ms": 51.27908286708606,
     "output_throughput": 205.80905089050535,
     "h200_tps": 911.4628571428572,
-    "dcu_h200_pct": 31.076503305301298,
+    "hcu_h200_pct": 31.076503305301298,
     "sum_throughput_ratio_pct": 22.580080941054526,
     "scope": "Arithmetic mean across seven concurrency stages; sum_throughput_ratio is separate and not an aggregate benchmark"
   },
