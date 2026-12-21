@@ -46,7 +46,7 @@ returned bytes and the KVServe page log to measure actual reads.
 
 Run from this Plugin checkout in a matching HCU vLLM 0.33 image with the
 Adapter, RDMA-capable Mooncake Store and the model already installed. The
-fused HIP implementation follows the [KVServe P0/P1 reference](https://github.com/Liuzedooong/kvserve-dcu-release/tree/1b32824c0b031c1085bd039894075bd7a677f25e).
+fused HIP implementation follows the KVServe P0/P1 reference.
 Build it separately for this optional connector. The
 scripts below run against a disposable local master and loopback dev server.
 
@@ -54,9 +54,9 @@ scripts below run against a disposable local master and loopback dev server.
 export HIP_VISIBLE_DEVICES=2 CUDA_VISIBLE_DEVICES=2 PYTORCH_ROCM_ARCH=gfx936
 python -m pip install --no-deps --no-build-isolation ./adapter_extension
 work=$(mktemp -d)
-export KVSERVE_DCU_NATIVE_DIR="$work/native"
-mkdir -p "$KVSERVE_DCU_NATIVE_DIR"
-hipcc -O3 -std=c++17 -shared -fPIC --offload-arch=gfx936 csrc/kvserve/mixhq4.hip -o "$KVSERVE_DCU_NATIVE_DIR/libq4.so"
+export KVSERVE_HCU_NATIVE_DIR="$work/native"
+mkdir -p "$KVSERVE_HCU_NATIVE_DIR"
+hipcc -O3 -std=c++17 -shared -fPIC --offload-arch=gfx936 csrc/kvserve/mixhq4.hip -o "$KVSERVE_HCU_NATIVE_DIR/libq4.so"
 export MOONCAKE_CONFIG_PATH="$work/mem.json"
 cat > "$MOONCAKE_CONFIG_PATH" <<'JSON'
 {"mode":"embedded","metadata_server":"P2PHANDSHAKE","master_server_address":"127.0.0.1:49740","global_segment_size":4294967296,"local_buffer_size":1073741824,"protocol":"rdma","device_name":"","enable_offload":false}
