@@ -14,10 +14,10 @@ class MixHQ:
     size = 788480 + 11 * (1120 * 520 + 3 * 16)
 
     def __init__(self, device, region_size=0):
-        root = os.environ.get("KVSERVE_DCU_NATIVE_DIR")
+        root = os.environ.get("KVSERVE_HCU_NATIVE_DIR")
         if not root:
             raise ValueError(
-                "Set KVSERVE_DCU_NATIVE_DIR to the KVServe library directory"
+                "Set KVSERVE_HCU_NATIVE_DIR to the KVServe library directory"
             )
         lib = ctypes.CDLL(str(Path(root).resolve() / "libq4.so"))
         self.launch = lib.kvserve_dense_v1 if region_size else lib.kvserve_q4_v1
