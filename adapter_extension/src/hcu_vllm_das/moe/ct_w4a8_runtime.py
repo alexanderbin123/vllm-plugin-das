@@ -21,7 +21,7 @@ from vllm.model_executor.layers.fused_moe.utils import _resize_cache
 from vllm.model_executor.layers.quantization.utils.quant_utils import kInt4W4A8StaticChannelSym, kInt8DynamicTokenSym
 from vllm.logger import init_logger
 from vllm.platforms import current_platform
-from .ct_w4a8_hints import expected_m, masked_gemm
+from .ct_w4a8_hints import bind_masked_gemm, expected_m
 from .ct_w4a8_prepare import (
     DeepEPHTPrepareAndFinalize,
     DeepEPLLPrepareAndFinalize,
@@ -49,7 +49,7 @@ def get_ops():
     return SimpleNamespace(pack=getattr(deepgemm,'pack_w4a8_moe_hipc_weight',None),
         view_n32=getattr(deepgemm,'view_w4a8_moe_hipc_weight_n32_layout',None),
         gemm_contiguous=getattr(deepgemm,'m_grouped_w4a8_gemm_nt_contiguous_hipc',None),
-        gemm_masked=getattr(deepgemm,'m_grouped_w4a8_gemm_nt_masked_hipc',None),
+        gemm_masked=bind_masked_gemm(getattr(deepgemm,'m_grouped_w4a8_gemm_nt_masked_hipc',None)),
         silu_quant=getattr(activation,'fuse_silu_mul_quant',None),
         silu_quant_ep=getattr(activation,'fuse_silu_mul_quant_ep',None),
         clamp_quant=getattr(lightop,'fuse_silu_mul_clamp_quant',None),
@@ -447,8 +447,8 @@ class HcuCTMaskedExperts(_Experts):
             hint = expected_m(topk_ids.shape[0], self.num_dispatchers, topk_ids.shape[1],
                               global_num_experts, t)
         gateup=_resize_cache(workspace13,(e,t,n))
-        self._masked_gemm((hidden_states, a1q_scale), (self.weights[0], self.w1_scale),
-                          gateup, counts, hint, use_hint)
+        self.ops.gemm_masked((hidden_states, a1q_scale), (self.weights[0], self.w1_scale),
+                             gateup, counts, hint)
         limit=self.quant_config.gemm1_clamp_limit
         activation_hint=hint if use_hint else t
         if (self._live_row_activation
@@ -459,13 +459,7 @@ class HcuCTMaskedExperts(_Experts):
             mid,ms=self.ops.clamp_quant_ep(gateup,limit=limit,mask_m=counts,expect_m=activation_hint)
         else:
             mid,ms=self.ops.silu_quant_ep(gateup,tokens_per_expert=counts)
-        self._masked_gemm((mid, ms), (self.weights[1], self.w2_scale), output, counts,
-                          hint, use_hint)
-
-    def _masked_gemm(self, inputs, weights, output, counts, hint, use_hint):
-        if use_hint:
-            return masked_gemm(self.ops.gemm_masked, inputs, weights, output, counts, hint)
-        return self.ops.gemm_masked(inputs, weights, output, counts, hint)
+        self.ops.gemm_masked((mid, ms), (self.weights[1], self.w2_scale), output, counts, hint)
 
 
 def make_experts(moe,quant,weights,ops,prepare):

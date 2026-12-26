@@ -330,6 +330,14 @@ For V4.1 CT W4A8, resolve MegaMoE through `native_w4a8_provider()` and expert pr
 
 Check collection as well as execution. Every test module under `tests/vllm036/gfx936` or `gfx938` needs a hardware marker and must appear once in its own device tier. Run `python -m unittest discover -s tests/ci -p test_v036_gpu_classification.py` and inspect `python -I tools/run_v036_ci.py --tier device-gfx938 --list`. Repeat with `DSV41_W4A8_CHECKPOINT` set to the verified checkpoint directory for real projection coverage. Track W4A8 staging, LightOP expert projections, HY4 gated output and full-model MegaMoE separately. A DeepGEMM service run alone cannot establish MegaMoE coverage.
 
+Run the shared V4.1 W4A8 staging and projection tests on gfx936 and gfx938. Distinguish standard weights from checkpoints with additional INT8 output projections. An isolated projection test may use either variant. Both ends of a PD deployment must use the same variant and verified shards. Keep channel-FP8 model tests on gfx938.
+
+Check both contiguous high-throughput projections and masked low-latency projections with LightOP. For the masked path compare only live rows and include empty, partial and full experts. This checks the local compute kernels. Verify DeepEP dispatch and combine on the distributed path separately.
+
+Keep the HIPC layout decision in the shared DeepGEMM binding. On gfx936, a capacity hint of 128 for four experts selected mode 1070, which requires the same storage viewed as `[E,N,K/2]`. Other configurations can need N32. Run both cases with and without the optional small-batch heuristic. Preserve five-argument providers without retrying a failed kernel.
+
+On an idle, reserved node with eight peer-connected HCUs of the same architecture, run `python -I tools/run_v036_ci.py --tier w4a8-megamoe-ep8 --junit ep8.xml`. The ranks must enter the same IPC collectives in the same order. Check all eight reports. This exercises 384 synthetic experts, three different batches and two-slot reuse. Record full-model routing, graph replay and two-node Mooncake separately.
+
 Cross-check Python and Rust using matching weights, backend, prompt IDs and decoding parameters. Verify the actual frontend, HTTP response, model identity and output quality. Record skipped devices, per-case failures and command lines in the existing two PRs. A successful arithmetic response alone does not qualify a model.
 
 Run CI selection self-tests before source, portable and native tiers. A marked

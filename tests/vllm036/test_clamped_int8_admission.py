@@ -142,9 +142,9 @@ def test_actual_expert_apply_qualifies_before_replacing_native(
     counts = torch.full((experts,), rows, dtype=torch.int32)
     calls = []
 
-    def gemm(inputs, weights, output, count_arg, hint, use_hint):
+    def gemm(inputs, weights, output, count_arg, hint):
         assert count_arg is counts
-        calls.append(('gemm', hint, use_hint))
+        calls.append(('gemm', hint))
         output.zero_()
 
     def qualify(actual_rows, hint):
@@ -168,10 +168,10 @@ def test_actual_expert_apply_qualifies_before_replacing_native(
     instance = NS(max_num_tokens=rows // dispatchers, num_dispatchers=dispatchers,
         weights=('w1', 'w2'), w1_scale=torch.ones(experts, 4, 1),
         w2_scale=torch.ones(experts, 2, 1), quant_config=NS(gemm1_clamp_limit=10.),
-        ops=NS(clamp_quant_ep=native), _small_batch_hint=small_hint,
+        ops=NS(clamp_quant_ep=native, gemm_masked=gemm), _small_batch_hint=small_hint,
         _live_row_activation=True, _qualify_live_activation=qualify,
         _check=lambda *a: None, moe_problem_size=lambda *a: (experts, rows, 4, 2, 3),
-        expected_m=lambda *a: 13, _masked_gemm=gemm)
+        expected_m=lambda *a: 13)
     runtime.HcuCTMaskedExperts.apply(instance, torch.empty(experts, rows, 2),
         torch.zeros(experts, rows, 2, dtype=torch.int8), None, None,
         torch.ones(local_tokens, 3), torch.zeros(local_tokens, 3, dtype=torch.int64),
@@ -179,9 +179,9 @@ def test_actual_expert_apply_qualifies_before_replacing_native(
         torch.empty(experts, rows, 4), torch.empty(experts, rows, 2),
         NS(expert_num_tokens=counts), False)
     gemm_hint = want_hint if small_hint else 13
-    assert calls == [('gemm', gemm_hint, small_hint), ('qualify', rows, want_hint),
+    assert calls == [('gemm', gemm_hint), ('qualify', rows, want_hint),
                      ('optimized' if qualified else 'native', rows, want_hint),
-                     ('gemm', gemm_hint, small_hint)]
+                     ('gemm', gemm_hint)]
 
 
 @pytest.mark.parametrize("arch, cus, experts, masked, supported", [

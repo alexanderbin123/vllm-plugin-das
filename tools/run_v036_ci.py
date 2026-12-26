@@ -35,6 +35,7 @@ PUBLIC_SELECTOR_CASES = ('normal', 'optional', 'required', 'commit',
 MULTI_HCU_TESTS = {
     'gfx938-cp2': (2, 'tests/vllm036/multigpu/test_hy4_cp_gather_multigpu.py'),
     'gfx938-dp8': (8, 'tests/vllm036/multigpu/test_dsv4_decode_dp8.py'),
+    'w4a8-megamoe-ep8': (8, 'tests/vllm036/multigpu/test_w4a8_megamoe_ep8.py'),
 }
 DEVICE_TIERS = ('device', 'device-gfx938', *MULTI_HCU_TESTS)
 MIXED_GFX938_TESTS = ('tests/vllm036/test_hy4_standalone_gate_flags.py',
@@ -50,7 +51,9 @@ HY4_GFX938_TESTS = ('tests/models/hy_v4/test_flash_dfly_expanded_query.py',
                     'tests/vllm036/test_hy4_native_activation_hint_gpu.py',
                     'tests/vllm036/test_hy4_persistent_native_activation_gpu.py')
 INT8_DEVICE_TESTS = ('tests/vllm036/test_aiter_int8_public_hcu.py',
-                    'tests/vllm036/test_aiter_int8_ct_graph_hcu.py')
+                    'tests/vllm036/test_aiter_int8_ct_graph_hcu.py',
+                    'tests/vllm036/test_dsv41_megamoe_staging_hcu.py',
+                    'tests/vllm036/test_v41_int8_projections_hcu.py')
 ATTENTION_DEVICE_TESTS = ('tests/vllm036/test_paged_attention_hcu.py',
                           'tests/vllm036/test_dense_varlen_hcu.py',
                           'tests/vllm036/test_glm_loop_sparse_hcu.py',
@@ -86,7 +89,7 @@ def _has_hcu_contracts(path):
 
 
 EXTERNAL_INPUTS = {
-    'tests/vllm036/gfx938/test_v41_int8_projections.py': 'DSV41_W4A8_CHECKPOINT',
+    'tests/vllm036/test_v41_int8_projections_hcu.py': 'DSV41_W4A8_CHECKPOINT',
     'tests/vllm036/gfx938/test_hy4_ihc_launch_gpu.py': 'RUN_HCU_HY4_IHC_GPU',
     'tests/vllm036/test_hy4_standard_pd_proxy.py': 'HY4_PD_PROXY_PATH',
 }
@@ -220,10 +223,12 @@ def _install_plugin(environment):
 
 
 def validate_result(path):
-    cases = list(ET.parse(path).getroot().iter('testcase'))
+    root = ET.parse(path).getroot()
+    cases = list(root.iter('testcase'))
     if not cases or any(c.find(tag) is not None for c in cases
                         for tag in ('skipped', 'failure', 'error')):
         raise ValueError('empty, skipped/xfail, failed or errored v0.36 tier; not a pass')
+    return root
 
 
 # Keep import-heavy subprocess suites in separate interpreters. Other files
@@ -321,6 +326,9 @@ def main():
             parser.error('parallel portable requires --tier device without --list')
         if args.junit.resolve() == args.parallel_portable_junit.resolve():
             parser.error('device and portable reports must be distinct')
+    if not args.list and args.tier in MULTI_HCU_TESTS:
+        # Installation can fail before the distributed launcher is reached.
+        args.junit.unlink(missing_ok=True)
     files = selected_files(args.tier, os.environ)
     if args.list:
         print(json.dumps(files)); return 0
@@ -402,21 +410,27 @@ def main():
 FRESH_IMPORT_TEST = 'tests/vllm036/test_minimax_boltops_fallback_hcu.py'
 
 
+def check_multi_hcu(tier, devices):
+    count, _ = MULTI_HCU_TESTS[tier]
+    allowed = ('gfx936', 'gfx938') if tier == 'w4a8-megamoe-ep8' else ('gfx938',)
+    if len(devices) != count or len(set(devices)) != 1 or devices[0] not in allowed:
+        raise ValueError(f'{tier} requires {count} identical visible HCUs from {allowed}')
+
+
 def run_multi_hcu(tier, environment, junit):
-    """Use only a dedicated allocation. Each DP rank writes a distinct report."""
+    """Use only a dedicated allocation. Each torchrun rank owns one report."""
+    junit.unlink(missing_ok=True)
     count, path = MULTI_HCU_TESTS[tier]
     import torch
-    if torch.cuda.device_count() != count or any(
-        torch.cuda.get_device_properties(i).gcnArchName.split(':')[0] != 'gfx938'
-        for i in range(count)
-    ):
-        raise ValueError(f'{tier} requires exactly {count} visible gfx938 devices')
+    check_multi_hcu(tier, [torch.cuda.get_device_properties(i).gcnArchName.split(':')[0]
+                           for i in range(torch.cuda.device_count())])
     if count == 2:
         return run_pytest([path], ['-m', 'hcu'], environment, junit, tier)
     with tempfile.TemporaryDirectory() as reports:
         command = [sys.executable, '-m', 'torch.distributed.run', '--standalone',
                    f'--nproc-per-node={count}', '--no-python', 'bash', '-ec',
                    '"$1" -m pytest -q "$2" --strict-markers -p no:cacheprovider '
+                   f'-o junit_suite_name="{tier}-rank-$LOCAL_RANK" '
                    '--junitxml="$3/rank-$LOCAL_RANK.xml"', 'worker',
                    sys.executable, path, reports]
         result = subprocess.run(command, cwd=ROOT, env=environment)
@@ -425,8 +439,20 @@ def run_multi_hcu(tier, environment, junit):
         suites = ET.Element('testsuites')
         for rank in range(count):
             report = Path(reports) / f'rank-{rank}.xml'
-            validate_result(report)
-            suites.extend(ET.parse(report).getroot().iter('testsuite'))
+            root = validate_result(report)
+            parts = list(root.iter('testsuite'))
+            expected = f'{tier}-rank-{rank}'
+            if len(parts) != 1 or parts[0].get('name') != expected:
+                raise ValueError(f'{expected}: missing or mislabelled rank suite')
+            suite = parts[0]
+            if tier == 'w4a8-megamoe-ep8':
+                cases = suite.findall('testcase')
+                if (len(cases) != 1 or suite.get('tests') != '1'
+                        or any(suite.get(key) != '0' for key in ('errors', 'failures', 'skipped'))
+                        or cases[0].get('classname') != 'tests.vllm036.multigpu.test_w4a8_megamoe_ep8'
+                        or cases[0].get('name') != 'test_w4a8_megamoe_ep8'):
+                    raise ValueError(f'{expected}: expected exactly one passing MegaMoE EP8 case')
+            suites.append(suite)
         ET.ElementTree(suites).write(junit, encoding='utf-8', xml_declaration=True)
     return 0
 

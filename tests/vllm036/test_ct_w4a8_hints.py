@@ -37,7 +37,8 @@ def test_masked_gemm_forwards_input_device_over_current_device(monkeypatch):
     tensor_dev3 = NS(shape=(16, 4, 128), device=torch.device('cuda', 3))
     weights = (torch.empty(16, 128, 128, dtype=torch.int8), torch.empty(16, 256, 1))
     out = torch.empty(16, 4, 256)
-    res = ct_w4a8_hints.masked_gemm(fake_gemm, (tensor_dev3, None), weights, out, None, 84)
+    bound = ct_w4a8_hints.bind_masked_gemm(fake_gemm)
+    res = bound((tensor_dev3, None), weights, out, None, 84)
     assert res == 'ok'
     assert seen == [('with_device', 84, 256, 128, 16, torch.device('cuda', 3))]
     assert gemm_calls == [((16, 256, 64), {'MODE': 1070})]
@@ -47,7 +48,7 @@ def test_masked_gemm_forwards_input_device_over_current_device(monkeypatch):
         return {'MODE': 1642}
 
     fake_hipc.select_w4a8_hipc_masked_config = legacy_selector
-    res_legacy = ct_w4a8_hints.masked_gemm(fake_gemm, (tensor_dev3, None), weights, out, None, 56)
+    res_legacy = bound((tensor_dev3, None), weights, out, None, 56)
     assert res_legacy == 'ok'
     assert seen[-1] == ('legacy', 56, 256, 128, 16)
     assert gemm_calls[-1] == ((16, 128, 128), {'MODE': 1642})
@@ -57,6 +58,31 @@ def test_masked_gemm_forwards_input_device_over_current_device(monkeypatch):
 
     fake_hipc.select_w4a8_hipc_masked_config = positional
     assert ct_w4a8_hints.masked_gemm(fake_gemm, (tensor_dev3, None), weights, out, None, 56) == 'ok'
+    # gfx936 selects a 3D view for this capacity even without the small-batch hint.
+    fake_hipc.select_w4a8_hipc_masked_config = lambda *a: {'MODE': '1070'}
+    n32 = weights[0].view(16, 2, 8, 4, 32, 8)
+    bound((tensor_dev3, None), (n32, weights[1]), out, None, 128)
+    assert gemm_calls[-1] == ((16, 256, 64), {'MODE': '1070'})
+
+    def legacy_gemm(inputs, packed, output, counts, hint):
+        return packed[0].shape
+
+    legacy = ct_w4a8_hints.bind_masked_gemm(legacy_gemm)
+    assert legacy((tensor_dev3, None), (n32, weights[1]), out, None, 128) == (16, 256, 64)
+    fake_hipc.select_w4a8_hipc_masked_config = legacy_selector
+    assert legacy((tensor_dev3, None), (n32, weights[1]), out, None, 128) == n32.shape
+
+    def broken(*args, **kwargs):
+        gemm_calls.append(kwargs)
+        raise TypeError("inside kernel")
+
+    before = len(gemm_calls)
+    with pytest.raises(TypeError, match="inside kernel"):
+        ct_w4a8_hints.bind_masked_gemm(broken)((tensor_dev3, None), weights, out, None, 56)
+    assert gemm_calls[before:] == [{'config': {'MODE': 1642}}]
+    del fake_hipc.select_w4a8_hipc_masked_config
+    assert ct_w4a8_hints.bind_masked_gemm(fake_gemm) is fake_gemm
+    assert ct_w4a8_hints.bind_masked_gemm(None) is None
 
 
 @pytest.mark.parametrize("cus, experts, dispatchers, capacity, enabled, expected", [

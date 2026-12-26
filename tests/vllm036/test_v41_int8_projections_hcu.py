@@ -1,10 +1,11 @@
-"""Verify model bindings against the real W4A8 checkpoint."""
+"""Verify target and draft projections in standard or mixed INT8 W4A8 weights."""
 import pytest
 import torch
 
 
-@pytest.mark.hcu
-@pytest.mark.model
+pytestmark = [pytest.mark.hcu, pytest.mark.model]
+
+
 def test_checkpoint_output_projections(tmp_path):
     """Read actual target and draft weights without allocating the full model."""
     import json

@@ -162,7 +162,6 @@ def test_actual_expert_apply_preserves_counts_capacity_and_clamp(monkeypatch):
         _small_batch_hint=False, _live_row_activation=False,
         _check=lambda *a: None, moe_problem_size=lambda *a: (1, 512, 4, 2, 8),
         expected_m=lambda *a: 128)
-    instance._masked_gemm=lambda *args:runtime.HcuCTMaskedExperts._masked_gemm(instance,*args)
     runtime.HcuCTMaskedExperts.apply(instance, torch.empty(1, 512, 2),
         torch.zeros(1, 512, 2, dtype=torch.int8), None, None,
         torch.ones(1, 8), torch.zeros(1, 8, dtype=torch.int64), MoEActivation.SILU,
