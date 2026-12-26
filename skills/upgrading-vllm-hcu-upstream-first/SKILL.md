@@ -60,6 +60,16 @@ For greedy discrepancies compare the same local input with the prefill split
 at the proxy boundary. Record the first divergent token and both log
 probabilities. Keep the unsplit baseline and report ties separately.
 
+Exercise the installed CudaGraphManager.capture loop with an explicit stream
+and a descriptor-only forward factory. Include a decoder replay manager from
+a different model, FULL with and without warmup, and PIECEWISE. Preserve
+native inputs and the stream across wrappers. Passing the outer capture
+does not establish that replay graphs or a second architecture still work.
+For the 0.36 V4.1 delayed mHC op, check the selected implementation at runtime.
+Core forces this op on. A custom_ops exclusion alone cannot test its native
+fallback. If the gfx938 TileLang build rejects the barrier, use the existing
+HCU_VLLM_MHC_IMPL=aiter policy on both endpoints and record the actual provider.
+
 Exercise set_attn against the installed DFlash signature including kernel
 block sizes. Check transfer polling and divergent hybrid hits on both
 connector roles. Use the request protocol until layerwise transfers have

@@ -1,7 +1,8 @@
 """CPU manager, per-call snapshot and Core configuration contracts."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -198,6 +199,54 @@ def test_capture_factory_carries_descriptor_in_warmup_and_capture_and_resets():
     assert capture_mode() is None
     assert seen == [(True, CUDAGraphMode.NONE, CUDAGraphMode.FULL),
                     (False, CUDAGraphMode.NONE, CUDAGraphMode.FULL)]
+
+
+@pytest.mark.parametrize("mode", [CUDAGraphMode.PIECEWISE, CUDAGraphMode.FULL])
+def test_core_capture_recreates_scoped_forward_and_preserves_stream(monkeypatch, mode):
+    from hcu_vllm_das.dsv4_graph import capture_mode
+    from hcu_vllm_das.dsv4_runner import HcuV4GraphManager
+    from vllm.v1.worker.gpu import cudagraph_utils as core
+
+    desc = core.BatchExecutionDescriptor(mode, 8, 8 if mode == CUDAGraphMode.FULL else None)
+    manager = HcuV4GraphManager.__new__(HcuV4GraphManager)
+    manager.device, manager.pool, manager.vllm_config = object(), object(), object()
+    manager.compilation_config, manager.max_num_reqs = object(), 8
+    manager.ubatch_runner = manager._max_full_descs_to_capture = None
+    manager._capture_mem_samples = None
+    manager._capture_descs, manager.graphs = {mode: [desc]}, {}
+    manager.use_breakable_cg = True
+
+    stream = object()
+    monkeypatch.setattr(core, "graph_capture", lambda device, stream: nullcontext(
+        SimpleNamespace(stream=stream)))
+    monkeypatch.setattr(core, "is_global_first_rank", lambda: False)
+    monkeypatch.setattr(core, "descs_to_warm", lambda descs, *_: descs)
+    monkeypatch.setattr(core, "current_stream", lambda: stream)
+    monkeypatch.setattr(core, "capture_pool", lambda pool, config: nullcontext(pool))
+    monkeypatch.setattr(core, "get_offloader", Mock())
+    monkeypatch.setattr(core, "compilation_counter", SimpleNamespace(num_cudagraph_captured=0))
+    cuda = Mock()
+    cuda.graph.return_value = nullcontext()
+    monkeypatch.setattr(core, "torch", SimpleNamespace(cuda=cuda))
+
+    prepared, seen = [], []
+
+    def create(descriptor):
+        assert capture_mode() is None
+        prepared.append(descriptor)
+        generation = len(prepared)
+
+        def forward(runtime_mode):
+            seen.append((generation, runtime_mode, capture_mode()))
+
+        return forward
+
+    # Enter the real Core capture loop at ModelCudaGraphManager's super() call.
+    super(core.ModelCudaGraphManager, manager).capture(create, stream=stream)
+    assert manager.capture_stream is stream
+    assert prepared == [desc, desc]
+    assert seen == [(1, CUDAGraphMode.NONE, mode), (2, mode, mode)]
+    assert capture_mode() is None
 
 
 def test_runner_factory_does_not_rebind_core_manager_or_modify_core_method():

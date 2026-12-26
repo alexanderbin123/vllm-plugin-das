@@ -24,8 +24,10 @@ def capture_scope(mode):
 
 def scoped_factory(factory):
     @wraps(factory)
-    def create(desc, warmup):
-        forward = factory(desc, warmup=warmup)
+    def create(desc, *args, **kwargs):
+        # Core 0.36 prepares fresh inputs by calling factory(desc) again
+        # after warmup. Only pass a warmup flag if the caller supplied it.
+        forward = factory(desc, *args, **kwargs)
 
         @wraps(forward)
         def scoped(mode):

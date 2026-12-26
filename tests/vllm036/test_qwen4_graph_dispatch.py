@@ -1,4 +1,5 @@
 """Drive the real QSA provider and MRV2 wrappers with CPU fixtures."""
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -20,7 +21,7 @@ from vllm.v1.worker.gpu.spec_decode.autoregressive.cudagraph_utils import (
 
 
 @pytest.fixture
-def worker_seams(monkeypatch):
+def worker_seams(monkeypatch, request):
     attention = provider.qsa.Qwen4ExpQSAAttention
     impl = provider.qsa.Qwen4ExpQSAImpl
     original_capture = CudaGraphManager.capture
@@ -48,13 +49,14 @@ def worker_seams(monkeypatch):
             return self.original_state
         return upstream_gather(self, scheduler_output, dummy_run)
 
-    def capture(self, create_forward_fn, progress_bar_desc="Capturing CUDA graphs"):
+    def legacy_capture(self, create_forward_fn, progress_bar_desc="Capturing CUDA graphs"):
         for desc in self.test_descs:
             create_forward_fn(desc, warmup=True)(CUDAGraphMode.NONE)
             mode = CUDAGraphMode.NONE if desc.cg_mode == CUDAGraphMode.FULL else desc.cg_mode
             create_forward_fn(desc, warmup=False)(mode)
 
     monkeypatch.setattr(GPUModelRunner, "gather_batch_req_state", gather)
+    capture = original_capture if getattr(request, "param", None) == "core" else legacy_capture
     monkeypatch.setattr(CudaGraphManager, "capture", capture)
     provider.install()
     yield
@@ -163,6 +165,87 @@ def descriptor(mode=CUDAGraphMode.FULL, *, uniform=4, maximum=None, ubatches=1):
         cg_mode=mode, num_tokens=4, num_reqs=1, uniform_token_count=uniform,
         max_query_len=maximum, num_ubatches=ubatches,
     )
+
+
+def prepare_core_capture(monkeypatch, manager, desc, *, warmup):
+    """Run Core's capture loop on CPU, retaining its factory and stream ABI."""
+    from vllm.v1.worker.gpu import cudagraph_utils as core
+
+    manager.device = torch.device("cpu")
+    manager._capture_descs = {desc.cg_mode: [desc]}
+    manager._max_full_descs_to_capture = manager._capture_mem_samples = None
+    manager.max_num_reqs = 1
+    manager.compilation_config = SimpleNamespace()
+    manager.ubatch_runner = manager.pool = None
+    manager.use_breakable_cg = True
+    manager.graphs = {}
+    monkeypatch.setattr(core, "graph_capture", lambda device, stream: nullcontext(
+        SimpleNamespace(stream=stream)))
+    monkeypatch.setattr(core, "is_global_first_rank", lambda: False)
+    monkeypatch.setattr(core, "descs_to_warm", lambda *_: {desc} if warmup else set())
+    monkeypatch.setattr(core, "get_offloader", Mock)
+    monkeypatch.setattr(core, "capture_pool", lambda pool, config: nullcontext(pool))
+    monkeypatch.setattr(core, "current_stream", lambda: manager.capture_stream)
+    monkeypatch.setattr(core, "compilation_counter", SimpleNamespace(num_cudagraph_captured=0))
+    monkeypatch.setattr(torch.cuda, "CUDAGraph", object)
+    monkeypatch.setattr(torch.cuda, "graph", lambda graph, pool, stream: nullcontext())
+
+
+@pytest.mark.parametrize("worker_seams", ["core"], indirect=True)
+@pytest.mark.parametrize("warmup", [True, False])
+def test_core_full_descriptor_only_factory(call_reader, monkeypatch, warmup):
+    from hcu_vllm_das.attention import qwen4_graph_dispatch as dispatch
+
+    desc, stream = descriptor(), object()
+    manager = manager_of(ModelCudaGraphManager, [desc])
+    prepare_core_capture(monkeypatch, manager, desc, warmup=warmup)
+    seen = []
+
+    def create(received):
+        assert received is desc
+        assert not dispatch.in_target_full_capture()
+
+        def run(mode):
+            assert dispatch.in_target_full_capture()
+            seen.append((mode, dispatch.in_target_full_warmup(), call_reader()))
+        return run
+
+    CudaGraphManager.capture(manager, create, stream=stream)
+    assert manager.capture_stream is stream
+    expected = [(CUDAGraphMode.NONE, True, 12)] if warmup else []
+    assert seen == [*expected, (CUDAGraphMode.FULL, False, 12)]
+    assert not dispatch.in_target_full_capture() and not dispatch.in_target_full_warmup()
+
+
+@pytest.mark.parametrize("worker_seams", ["core"], indirect=True)
+def test_decoder_replay_preserves_explicit_capture_stream(worker_seams, monkeypatch):
+    from hcu_vllm_das.attention import qwen4_graph_dispatch as dispatch
+    from vllm.forward_context import ForwardContext, get_forward_context
+    from vllm.models.deepseek_v41.nvidia.decoder_replay_cudagraph import (
+        DecoderReplayCudaGraphManager,
+    )
+
+    desc, stream = descriptor(CUDAGraphMode.PIECEWISE), object()
+    manager = manager_of(DecoderReplayCudaGraphManager, [desc], CUDAGraphMode.PIECEWISE,
+                         arch="DeepseekV41ForCausalLM")
+    prepare_core_capture(monkeypatch, manager, desc, warmup=True)
+    manager.layers = SimpleNamespace(has_early_aux=lambda: False)
+    manager.input_buffers = []
+    seen = []
+
+    def prepare(received):
+        assert received is desc
+        manager.layers.replay_batch = SimpleNamespace(forward_context=ForwardContext({}, {}, {}))
+
+    def replay():
+        assert not dispatch.in_target_full_capture() and not dispatch.in_target_full_warmup()
+        seen.append(get_forward_context().cudagraph_runtime_mode)
+
+    manager.breakable_cg_runner = replay
+    manager.capture_replay_graphs(prepare, stream=stream)
+    assert manager.capture_stream is stream
+    assert seen == [CUDAGraphMode.NONE, CUDAGraphMode.PIECEWISE]
+    assert manager.layers.replay_batch is None
 
 
 def _captured_manager(desc, tokens):
