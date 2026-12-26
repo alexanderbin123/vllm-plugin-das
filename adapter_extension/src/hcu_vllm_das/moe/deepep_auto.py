@@ -160,7 +160,6 @@ def build_auto_kernel(method, layer):
     from dataclasses import replace
     from vllm.model_executor.layers.fused_moe import modular_kernel as mk
     from vllm.model_executor.layers.fused_moe.config import FusedMoEQuantConfig
-    from vllm.model_executor.utils import replace_parameter
     from . import channel_fp8_runtime as runtime
     from .channel_fp8_prepare import make_channel_prepare
 
@@ -215,11 +214,7 @@ def build_auto_kernel(method, layer):
         num_dispatchers=ll_prepare.num_dispatchers(),
     )
     ht_packed = runtime.pack_channel_weights(*raw, layout="contiguous")
-    for name, tensor in zip(
-        ("w13_weight", "w2_weight", "w13_weight_scale", "w2_weight_scale"),
-        (ht_packed.w1, ht_packed.w2, ht_packed.s1, ht_packed.s2),
-    ):
-        replace_parameter(layer, name, tensor)
+    ht_packed = runtime.install_channel_weights(layer, ht_packed)
     method.moe_quant_config = method.get_fused_moe_quant_config(layer)
     ht_experts = runtime.ChannelFP8ContiguousExperts(ht_moe, method.moe_quant_config)
     runtime.reserve_ht_workspace(ht_experts, ht_moe)

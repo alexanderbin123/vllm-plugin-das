@@ -7,7 +7,6 @@ from vllm.model_executor.layers.fused_moe import modular_kernel as mk
 from vllm.model_executor.layers.fused_moe.config import FusedMoEQuantConfig
 from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe import CompressedTensorsMoEMethod
 from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe.compressed_tensors_moe_w8a8_fp8 import CompressedTensorsW8A8Fp8MoEMethod
-from vllm.model_executor.utils import replace_parameter
 from hcu_vllm_das.moe import channel_fp8_runtime as runtime
 from hcu_vllm_das.moe.channel_fp8_prepare import (
     HcuChannelFP8HTPrepareAndFinalize, HcuChannelFP8LLPrepareAndFinalize,
@@ -104,9 +103,7 @@ class HcuDSV41ChannelFP8MoEMethod(CompressedTensorsW8A8Fp8MoEMethod):
         packed = runtime.pack_channel_weights(layer.w13_weight, layer.w2_weight,
                                               layer.w13_weight_scale, layer.w2_weight_scale,
                                               layout=layout, **({"max_tokens": limits["max_num_tokens"], "num_dispatchers": limits["num_dispatchers"]} if limits else {}))
-        for name, tensor in (("w13_weight", packed.w1), ("w2_weight", packed.w2),
-                             ("w13_weight_scale", packed.s1), ("w2_weight_scale", packed.s2)):
-            replace_parameter(layer, name, tensor)
+        packed = runtime.install_channel_weights(layer, packed)
         self.moe_quant_config = self.get_fused_moe_quant_config(layer)
         experts = self.experts_cls(self.moe, self.moe_quant_config, **limits)
         experts.packed = packed

@@ -217,6 +217,58 @@ def _fp8_dspark_config(monkeypatch, mode):
     return cfg, moe
 
 
+@pytest.mark.parametrize("target,override", [
+    ("deep_gemm", None),
+    ("deep_gemm", "deep_gemm"),
+    ("deep_gemm_mega_moe", "deep_gemm"),
+])
+def test_fp8_pcp_dspark_uses_effective_draft_backend(monkeypatch, target, override):
+    from copy import copy
+    from hcu_vllm_das.pcp_dspark_draft import draft_config, moe_pcp_size
+
+    cfg, moe = _fp8_dspark_config(monkeypatch, "no-eplb")
+    cfg.kernel_config.moe_backend = moe.moe_backend = target
+    cfg.speculative_config.moe_backend = override
+    cfg.speculative_config.target_parallel_config = cfg.parallel_config
+    validate_config(cfg, moe, supports_dspark=True)
+
+    # Replicated draft attention retains the target EP group. Exercise the
+    # actual draft config to catch disagreement with the target admission.
+    replicated = copy(cfg)
+    replicated.parallel_config = copy(cfg.parallel_config)
+    replicated.parallel_config.prefill_context_parallel_size = 1
+    draft = draft_config(replicated)
+    assert draft.kernel_config.moe_backend == "deep_gemm"
+    assert moe_pcp_size(draft) == 8
+    assert cfg.kernel_config.moe_backend == target
+    assert cfg.speculative_config.moe_backend == override
+
+
+@pytest.mark.parametrize("target,layer,override", [
+    ("deep_gemm_mega_moe", "deep_gemm_mega_moe", None),
+    ("auto", "deep_gemm", None),
+    ("deep_gemm", "deep_gemm_mega_moe", None),
+    ("deep_gemm", "deep_gemm", "auto"),
+    ("deep_gemm", "deep_gemm", "deep_gemm_mega_moe"),
+])
+def test_fp8_pcp_dspark_rejects_unsupported_draft_backend(monkeypatch, target, layer, override):
+    cfg, moe = _fp8_dspark_config(monkeypatch, "no-eplb")
+    cfg.kernel_config.moe_backend = target
+    moe.moe_backend = layer
+    cfg.speculative_config.moe_backend = override
+    with pytest.raises(ValueError, match="deep_gemm draft"):
+        validate_config(cfg, moe, supports_dspark=True)
+
+
+def test_pcp_dspark_backend_inheritance_is_scoped_to_channel_fp8(monkeypatch):
+    cfg, moe = _fp8_dspark_config(monkeypatch, "no-eplb")
+    cfg.kernel_config.moe_backend = moe.moe_backend = "deep_gemm"
+    cfg.model_config.quantization = "hcu_dsv41_ct_w4a8"
+    cfg.speculative_config.moe_backend = None
+    with pytest.raises(ValueError, match="deep_gemm draft"):
+        validate_config(cfg, moe, supports_dspark=True)
+
+
 @pytest.mark.parametrize("mode", ["no-eplb", "calibrate", "deploy"])
 def test_pcp_dspark_rejects_ep_weight_filter(monkeypatch, mode):
     cfg, moe = _fp8_dspark_config(monkeypatch, mode)

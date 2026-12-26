@@ -444,7 +444,6 @@ def test_auto_build_preserves_unswizzled_channel_scales_for_both_delegates(monke
     from hcu_vllm_das.moe.channel_fp8_prepare import _check_quant_config
     from hcu_vllm_das.moe import channel_fp8_prepare, channel_fp8_runtime
     from vllm.model_executor.layers.fused_moe import modular_kernel
-    from vllm.model_executor import utils as core_utils
     from vllm.v1.worker.workspace import WorkspaceManager
     from hcu_vllm_das.quantization.channel_fp8_moe import HcuDSV41ChannelFP8MoEMethod
 
@@ -488,27 +487,26 @@ def test_auto_build_preserves_unswizzled_channel_scales_for_both_delegates(monke
     buffer = object()
     prepare = SimpleNamespace(buffer=buffer, num_dispatchers=lambda: 8)
     monkeypatch.setattr(channel_fp8_prepare, "make_channel_prepare", lambda *args, **kwargs: prepare)
-    packed = SimpleNamespace(w1=object(), w2=object(),
-                             s1=torch.full((1,), 2.0), s2=torch.full((1,), 3.0))
+    for name in ("w13_weight", "w2_weight", "w13_weight_scale", "w2_weight_scale"):
+        setattr(layer, name, torch.nn.Parameter(getattr(layer, name), requires_grad=False))
     original = [tensor.view(torch.uint8).clone()
                 for tensor in (layer.w13_weight, layer.w2_weight)]
     observed = []
-    if inplace:
-        def native_pack(weight, layout):
-            index = len(observed) % 2
-            raw_bytes = weight.view(torch.uint8)
-            # Both delegates must start from the checkpoint, not the other layout.
-            assert torch.equal(raw_bytes, original[index])
-            observed.append((layout, weight.untyped_storage().data_ptr()))
-            raw_bytes.copy_(raw_bytes.flatten().roll(3 if layout == "masked" else 1)
-                            .reshape(raw_bytes.shape))
-            e, n, k = weight.shape
-            return weight.view(channel_fp8_runtime._physical_shape(e, n, k, 6))
-        monkeypatch.setattr(channel_fp8_runtime, "_provider_pack", native_pack)
-    else:
-        monkeypatch.setattr(channel_fp8_runtime, "pack_channel_weights",
-                            lambda *args, **kwargs: packed)
-    monkeypatch.setattr(core_utils, "replace_parameter", setattr)
+
+    def native_pack(weight, layout):
+        index = len(observed) % 2
+        if not inplace:
+            weight = weight.clone()
+        raw_bytes = weight.view(torch.uint8)
+        # Both delegates must start from the checkpoint, not the other layout.
+        assert torch.equal(raw_bytes, original[index])
+        observed.append((layout, weight.untyped_storage().data_ptr()))
+        raw_bytes.copy_(raw_bytes.flatten().roll(3 if layout == "masked" else 1)
+                        .reshape(raw_bytes.shape))
+        e, n, k = weight.shape
+        return weight.view(channel_fp8_runtime._physical_shape(e, n, k, 6))
+
+    monkeypatch.setattr(channel_fp8_runtime, "_provider_pack", native_pack)
     monkeypatch.setattr(candidate, "ChannelFP8AutoKernel", lambda *args, **kwargs: args)
     monkeypatch.setattr(modular_kernel, "FusedMoEKernel", lambda prepare, expert: expert)
     workspace = WorkspaceManager(torch.device("meta"))
@@ -530,18 +528,21 @@ def test_auto_build_preserves_unswizzled_channel_scales_for_both_delegates(monke
         assert quant.gemm1_clamp_limit == 10.0
         assert quant.w1_scale is expert.packed.s1
         assert quant.w2_scale is expert.packed.s2
-    if inplace:
-        ht, ll = (expert.packed for expert in method.moe_kernel[:2])
-        assert [layout for layout, _ in observed] == ["masked", "masked", "contiguous", "contiguous"]
-        for i, name in enumerate(("w1", "w2")):
-            high, low = getattr(ht, name), getattr(ll, name)
-            assert high.untyped_storage().data_ptr() != low.untyped_storage().data_ptr()
-            assert torch.equal(high.view(torch.uint8).flatten(), original[i].flatten().roll(1))
-            assert torch.equal(low.view(torch.uint8).flatten(), original[i].flatten().roll(3))
-        for name, value in (("s1", 2.0), ("s2", 3.0)):
-            high, low = getattr(ht, name), getattr(ll, name)
-            assert high.untyped_storage().data_ptr() != low.untyped_storage().data_ptr()
-            assert torch.all(high == value) and torch.all(low == value)
-        ht.validate(layer.w13_weight, layer.w2_weight,
-                    layer.w13_weight_scale, layer.w2_weight_scale)
-        ll.validate(ll.w1, ll.w2, ll.s1, ll.s2)
+    ht, ll = (expert.packed for expert in method.moe_kernel[:2])
+    assert method._packed is method.moe_kernel[2] is ht
+    assert [layout for layout, _ in observed] == ["masked", "masked", "contiguous", "contiguous"]
+    for i, name in enumerate(("w1", "w2")):
+        high, low = getattr(ht, name), getattr(ll, name)
+        assert high.untyped_storage().data_ptr() != low.untyped_storage().data_ptr()
+        assert (high.untyped_storage().data_ptr() == observed[2 + i][1]) is inplace
+        assert torch.equal(high.view(torch.uint8).flatten(), original[i].flatten().roll(1))
+        assert torch.equal(low.view(torch.uint8).flatten(), original[i].flatten().roll(3))
+    for name, value in (("s1", 2.0), ("s2", 3.0)):
+        high, low = getattr(ht, name), getattr(ll, name)
+        assert high.untyped_storage().data_ptr() != low.untyped_storage().data_ptr()
+        assert torch.all(high == value) and torch.all(low == value)
+    ht.validate(layer.w13_weight, layer.w2_weight,
+                layer.w13_weight_scale, layer.w2_weight_scale)
+    ll.validate(ll.w1, ll.w2, ll.s1, ll.s2)
+    HcuDSV41ChannelFP8MoEMethod.process_weights_after_loading(method, layer)
+    assert len(observed) == 4

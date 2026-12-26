@@ -7,6 +7,13 @@ description: Upgrade or rebase the HCU vLLM plugin against an explicit official 
 
 ## vLLM 0.36 release
 
+For Channel-FP8, exercise both router and draft weights through the host's
+`replace_parameter`. v0.36 may copy an equal-size repack into the original
+checkpoint storage. Validate the installed physical layout and bind the
+storage checks once to the registered parameters. Reject subsequent changes
+of storage, stride, dtype or device. Exercise the shared installer for HT,
+LL, the HT side of auto and the DSpark draft. Keep auto's LL copy independent.
+
 In a clean source run set HCU_ADAPTER_SOURCE_ROOT to the Adapter release checkout
 alongside VLLM_TARGET_ROOT. Keep both source workflows on the same host commit.
 GLM4 registration uses the actual host API. Installed suites must load their wheels.

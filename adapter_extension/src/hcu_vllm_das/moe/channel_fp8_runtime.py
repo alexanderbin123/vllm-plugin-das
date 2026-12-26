@@ -96,6 +96,29 @@ def pack_channel_weights(w1, w2, s1, s2, *, layout, prior=None, max_tokens=None,
     return ChannelFP8PackedWeights(*tensors, layout, (e, two_n, n, k), tuple(_witness(t) for t in tensors))
 
 
+def install_channel_weights(layer, packed: ChannelFP8PackedWeights) -> ChannelFP8PackedWeights:
+    """Bind the first pack to the storage vLLM actually installed on the layer."""
+    from vllm.model_executor.utils import replace_parameter
+
+    names = ("w13_weight", "w2_weight", "w13_weight_scale", "w2_weight_scale")
+    tensors = (packed.w1, packed.w2, packed.s1, packed.s2)
+    packed.validate(*tensors)
+    installed = []
+    for name, tensor, expected in zip(names, tensors, packed.witnesses):
+        # v0.36 can copy a repack into the checkpoint allocation to keep graph
+        # addresses stable. Only the destination may change, never the layout.
+        before = _witness(getattr(layer, name))
+        replace_parameter(layer, name, tensor)
+        current = getattr(layer, name)
+        actual = _witness(current)
+        if actual != expected and actual != before[:4] + expected[4:]:
+            raise ChannelFP8RuntimeError(f"Channel-FP8 unexpected installed storage or layout for {name}")
+        installed.append(current)
+    return ChannelFP8PackedWeights(
+        *installed, packed.layout, packed.logical_shape, tuple(_witness(t) for t in installed)
+    )
+
+
 def validate_packed_layout(weight, packed):
     if _witness(weight) not in packed.witnesses[:2]:
         raise ChannelFP8RuntimeError("Channel-FP8 packed weight storage/layout witness mismatch")
