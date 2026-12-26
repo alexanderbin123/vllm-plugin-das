@@ -7,6 +7,18 @@ description: Upgrade or rebase the HCU vLLM plugin against an explicit official 
 
 ## vLLM 0.36 release
 
+Run `tools/run_v036_ci.py` once per allocated tier. On gfx938, keep separate
+JUnit files for `gfx938-cp2`, `w4a8-megamoe-ep8` and `gfx938-dp8`.
+Confirm the installed plugin modules before reading the rank results. An
+eight-rank transport test represents one distributed case. Verify every rank
+and retain the original 1024/1025 DeepEP transition and graph replay.
+
+Use the paired BF16 and Channel FP8 cases from the Adapter manifest
+`tests/manifests/vllm_pp_mtp_v036.json` on gfx938. Check both pipeline stages
+even when the worker name includes TP and EP suffixes. Compare the three
+per-position acceptance deltas with the total accepted tokens in the same
+request window. Keep tool calls and short graph probes outside HumanEval.
+
 For Channel-FP8, exercise both router and draft weights through the host's
 `replace_parameter`. v0.36 may copy an equal-size repack into the original
 checkpoint storage. Validate the installed physical layout and bind the
