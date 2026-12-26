@@ -81,6 +81,18 @@ decode.after --expected-graph-mode PIECEWISE`. Count the target dispatches
 and DSpark proposals separately. The FULL bridge installation message alone
 cannot establish draft graph replay.
 
+For V4.1 Flash W4A8 on gfx936 DP8, verify both Engram table registrations.
+The default shared CPU path can register the first 94.42 GiB table and
+still fail on the second with a host registration error. In that case,
+retest the D side with the upstream option
+`--engram-config '{"embedding_across_dp":true,"dp_shared_memory":false}'`.
+Check the resolved configuration and eight ranks with two 11.80 GiB shards
+each for the 1017 checkpoint. Keep CPU offload and the graph settings.
+Do not disable sharing globally or apply this decoder setting to PCP.
+Record direct D HumanEval and tool checks separately from PD acceptance.
+The latter requires live peer traffic, external KV, RDMA bytes and no
+transport errors during the same measured request window.
+
 On 0.36 replay the actual DSpark loader with out-of-order WKV rows and scales.
 Keep explicit CT targets and ignores. For a synthetic context projection, check
 all draft WKV schemes before stacking. Never make missing scales optional.
