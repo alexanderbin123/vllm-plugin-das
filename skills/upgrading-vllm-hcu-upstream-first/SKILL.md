@@ -61,6 +61,16 @@ Record producer bytes, consumer external KV, transport errors, proposal and
 acceptance counts separately from request scores. Count the short smoke and
 the full 32-task evaluation independently.
 
+For gfx936 W4A8, retain the local SHCA builds of Mooncake and DeepEP.
+Scan both checkpoints inside their serving containers with the paired Adapter's
+`python -m tools.vllm_pd_checkpoint scan "$MODEL"`, then run
+`python -m tools.vllm_pd_checkpoint compare p.json d.json` on the saved reports.
+Use `--full` on each scan or compare trusted per-shard hashes for content parity.
+Check the actual tensor types of wo_a, lm_head and the Markov head even for the
+same model release. Record the indexer and graph mode selected by each device.
+Treat graph capture and replay as separate observations. Keep the HCU-specific
+RDMA libraries when moving newly built wheels across nodes.
+
 On 0.36 replay the actual DSpark loader with out-of-order WKV rows and scales.
 Keep explicit CT targets and ignores. For a synthetic context projection, check
 all draft WKV schemes before stacking. Never make missing scales optional.
