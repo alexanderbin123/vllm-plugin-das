@@ -363,18 +363,20 @@ def test_selector_publication_failure_latches_before_model_registration(publicat
         activation.activate_extension(context)
 
 
-@pytest.mark.parametrize("pcp,quant,expected", [
-    (8, "hcu_dsv41_channel_fp8", 4352),
-    (8, "hcu_dsv41_ct_w4a8", 32768),
-    (4, "hcu_dsv41_channel_fp8", 32768),
+@pytest.mark.parametrize("pcp,quant,replay,expected", [
+    (8, "hcu_dsv41_channel_fp8", False, 4352),
+    (8, "hcu_dsv41_channel_fp8", True, 32768),
+    (8, "hcu_dsv41_ct_w4a8", False, 32768),
+    (4, "hcu_dsv41_channel_fp8", False, 32768),
 ])
-def test_explicit_profile_worker_and_engram_reservation_use_same_scope(monkeypatch, pcp, quant, expected):
+def test_explicit_profile_worker_and_engram_reservation_use_same_scope(monkeypatch, pcp, quant, replay, expected):
     from hcu_vllm_das.dsv41.worker import HcuDSV41PcpWorker
     from hcu_vllm_das.dsv41.profile_worker import WORKER, profile_token_capacity
     from hcu_adapter.bridges.vllm_worker import Worker
     from hcu_vllm_das import v41_engram as engram
 
     cfg = config(pcp, worker=WORKER, quantization=quant)
+    cfg.cache_config.swa_bounded_replay = replay
     worker = object.__new__(HcuDSV41PcpWorker)
     worker.vllm_config, worker.parallel_config, worker.rank = cfg, cfg.parallel_config, 0
     worker.model_runner = NS(max_num_tokens=32768, max_num_reqs=128, pcp_manager=object())

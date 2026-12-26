@@ -59,10 +59,11 @@ def fixture():
     torch.nn.Module.__init__(obj)
     obj.quant_config = SimpleNamespace(get_name=lambda: 'hcu_dsv41_ct_w4a8')
     obj.quant_method = SimpleNamespace(moe_kernel=None)
-    obj.moe_config = SimpleNamespace(tp_rank=0, is_act_and_mul=True, tp_shard_with_padding=False,
+    obj.moe_config = SimpleNamespace(num_experts=E, tp_rank=0, is_act_and_mul=True, tp_shard_with_padding=False,
                                     moe_parallel_config=SimpleNamespace(tp_size=1))
-    obj.expert_map_manager = SimpleNamespace(map_global_to_local=lambda e: e if e < E else -1)
-    obj._fused_shared_expert_quantizer = None
+    obj.expert_map_manager = SimpleNamespace(num_fused_shared_experts=0,
+                                            map_global_to_local=lambda e: e if e < E else -1)
+    obj.shared_expert_online_loader = None
     owner = required().PackedCTWeights(obj, E, H, I, obj.weight_loader)
     generator = torch.Generator().manual_seed(42)
     logical = {}

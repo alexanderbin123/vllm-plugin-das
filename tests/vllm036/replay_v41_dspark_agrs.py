@@ -116,13 +116,22 @@ def capacities_and_scope():
         cfg,_=config();bad=copy.copy(cfg);bad.model_config=NS(**{**vars(cfg.model_config),'enforce_eager':False});reject(lambda:prod.draft_config(bad))
         for key in ('tensor_parallel_size','pipeline_parallel_size','decode_context_parallel_size','prefill_context_parallel_size'):
             bad=copy.copy(cfg);bad.parallel_config=copy.copy(cfg.parallel_config);setattr(bad.parallel_config,key,2);reject(lambda:prod.draft_config(bad))
+        # The CT constructor now inspects the draft projections. Only routed
+        # experts are quantized in this fixture, so the Markov head stays native.
+        cfg.quant_config=base.config_module.HcuDSV41CTW4A8Config.from_config(base.SCHEMA)
         seen=[]
         def ctor(self,*,vllm_config,prefix=''):
             torch.nn.Module.__init__(self);seen.append(vllm_config)
             assert get_current_vllm_config() is vllm_config
+            self.config=vllm_config.speculative_config.draft_model_config.hf_config
             self.quant_config=vllm_config.quant_config
+            self.model=torch.nn.Module()
+            self.model.layers=torch.nn.ModuleList([torch.nn.Module()])
+            self.model.markov_head=torch.nn.Module()
+            self.model.markov_head.markov_w2=torch.nn.Module()
         with patch.object(NativeDSpark,'__init__',ctor),set_current_vllm_config(cfg):
             obj=HcuDSparkDeepseekV41ForCausalLM(vllm_config=cfg)
+            assert not obj._hcu_int8_markov
             assert seen[-1] is not cfg and prod.is_owned_draft(seen[-1])
             assert get_current_vllm_config() is cfg
             failure=RuntimeError('native ctor failed')
@@ -169,15 +178,24 @@ def transport_200():
                 ep.ranks=list(reversed(ep.ranks));reject(manager.check_health)
 
 def modular_pipeline():
+    from vllm.v1.worker.workspace import WorkspaceManager
+
     require();cfg,moe=config(dp=2,n=1,requests=2,budget=4)
     local=prod.draft_config(cfg);moe.moe_parallel_config.all2all_backend='allgather_reducescatter'
     moe.use_deepep_ht_kernels=moe.use_deepep_ll_kernels=False
     ops=base.Ops()
+    def permute(*, alignment, **kwargs):
+        assert alignment == 256  # CPU reference uses one 256-row tile per expert.
+        return base.permutation(**kwargs)
     with ExitStack() as stack:
         dp,ep,tp=groups(stack,width=2)
+        # HCU wheels still select the accelerator workspace branch for CPU tensors.
+        workspace=WorkspaceManager(torch.device("cpu"))
+        stack.enter_context(patch.object(base.mk,'current_workspace_manager',return_value=workspace))
+        stack.enter_context(patch.object(torch.accelerator,'empty_cache',return_value=None))
         stack.enter_context(patch.object(base.config_module,'get_current_vllm_config',return_value=local))
         stack.enter_context(patch.object(base.runtime,'get_ops',return_value=ops))
-        stack.enter_context(patch.object(base.runtime,'deepgemm_moe_permute',side_effect=base.permutation))
+        stack.enter_context(patch.object(base.runtime,'deepgemm_moe_permute',side_effect=permute))
         stack.enter_context(patch.object(base.runtime,'deepgemm_unpermute_and_reduce',side_effect=base.unpermute))
         stack.enter_context(patch.object(prod,'moe_kernel_quantize_input',side_effect=lambda x,*a,**k:base.quantize(x)))
         stack.enter_context(patch.object(naive,'dbo_enabled',return_value=False))
@@ -191,6 +209,7 @@ def modular_pipeline():
             method.create_weights(layer,base.E,base.H,base.I,torch.bfloat16,weight_loader=layer.weight_loader)
             draft=object.__new__(HcuDSparkDeepseekV41ForCausalLM);torch.nn.Module.__init__(draft)
             draft.config=NS(dspark_n_routed_experts=moe.num_experts,n_routed_experts=moe.num_experts,expert_dtype='fp8')
+            draft.use_mega_moe=False
             draft.quant_config=qc;draft.pad_shared_expert=False;draft.linear_scale_name='weight_scale'
             draft.model=torch.nn.Module();draft.model.confidence_head=None
             block=torch.nn.Module();block.ffn=torch.nn.Module();block.ffn.experts=torch.nn.Module();block.ffn.experts.routed_experts=layer
@@ -224,7 +243,7 @@ def modular_pipeline():
 def main():
     torch.set_num_threads(1)
     base.config_module._is_hcu=lambda:True;base.fp8_config._is_hcu=lambda:True
-    base.activate_module.activate_extension(ExtensionContext('0.1.0','0.33.0'))
+    base.activate_module.activate_extension(ExtensionContext('0.1.0','0.36.0'))
     case('owned_draft_constructor_scope_capacity_200',capacities_and_scope)
     case('native_variable_AG_RS_prepare_finalize_200',transport_200)
     case('packed_CT_modular_AG_RS_pipeline',modular_pipeline)

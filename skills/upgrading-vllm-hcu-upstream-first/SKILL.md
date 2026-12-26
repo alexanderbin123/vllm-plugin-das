@@ -14,6 +14,13 @@ storage checks once to the registered parameters. Reject subsequent changes
 of storage, stride, dtype or device. Exercise the shared installer for HT,
 LL, the HT side of auto and the DSpark draft. Keep auto's LL copy independent.
 
+Build both DSpark AG-RS prepare/finalize types in portable CI before loading
+weights. Review the host function bodies on every source mismatch. Verify
+that both independent managers leave the global EP group untouched, then
+run the variable-row draft replay. With bounded SWA replay the worker
+profiles global padded rows. Reserve the same extent for PCP Engram and MoE.
+With replay off, retain the rank-local bound for eligible Channel-FP8 workers.
+
 In a clean source run set HCU_ADAPTER_SOURCE_ROOT to the Adapter release checkout
 alongside VLLM_TARGET_ROOT. Keep both source workflows on the same host commit.
 GLM4 registration uses the actual host API. Installed suites must load their wheels.

@@ -9,6 +9,36 @@ from hcu_vllm_das.quantization.dsv4_channel_fp8 import HcuDSV4ChannelFP8Config
 from vllm.config import CUDAGraphMode
 
 
+@pytest.mark.parametrize("prepare_cls", [
+    dspark_agrs.HcuCTAgRsPrepareAndFinalize,
+    dspark_agrs.HcuChannelFP8AgRsPrepareAndFinalize,
+])
+def test_draft_binds_reviewed_native_collectives_per_instance(prepare_cls):
+    from vllm.model_executor.layers.fused_moe.prepare_finalize import naive_dp_ep
+
+    # Check the actual Core implementation before a multi-node checkpoint load.
+    original = naive_dp_ep.get_ep_group
+    managers = [SimpleNamespace(world_size=8) for _ in range(2)]
+    instances = [prepare_cls(manager) for manager in managers]
+    for instance, manager in zip(instances, managers):
+        for name in ("_native_prepare", "finalize", "_allocate_combine_input"):
+            method = getattr(instance, name)
+            assert method.__self__ is instance
+            assert method.__func__.__globals__["get_ep_group"]() is manager
+    assert naive_dp_ep.get_ep_group is original
+
+
+def test_draft_rejects_unreviewed_native_implementation(monkeypatch):
+    native = dspark_agrs.MoEPrepareAndFinalizeNaiveDPEPModular
+
+    def unreviewed(self, *args, **kwargs):
+        raise AssertionError("unexpected native dispatch")
+
+    monkeypatch.setattr(native, "prepare", unreviewed)
+    with pytest.raises(RuntimeError, match="native modular PF source changed: prepare"):
+        dspark_agrs.HcuChannelFP8AgRsPrepareAndFinalize(SimpleNamespace(world_size=8))
+
+
 def dspark_config():
     return SimpleNamespace(
         quant_config=HcuDSV4ChannelFP8Config.from_config({

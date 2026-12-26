@@ -166,7 +166,9 @@ class HcuDSparkAgRsManager(AgRsAll2AllManager):
 
 
 _REVIEWED = {
-    'prepare': 'f4069809c8fe534dd02304aad504d2bf795da5da1823fed424cb8acf89bdd8ca',
+    # v0.36 gathers optional LoRA mappings alongside dispatch scales. Native
+    # prepare still calls its instance's manager once under _comm_region.
+    'prepare': 'fcd1eb18d7b40d188dae81cf80566dc9b78ff41e41fa49371e45611e2896d69e',
     'finalize': '9cddd21280de8991d002d51941ab1e12337949867752631737e8d9b2d99b2bde',
     '_allocate_combine_input': 'f01d608b957578f2c95c64c82a2c08890b8d94a15c1d3e08a676617fe6d6b1c2',
 }
