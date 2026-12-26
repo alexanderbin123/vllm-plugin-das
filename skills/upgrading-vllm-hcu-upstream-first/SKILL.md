@@ -47,6 +47,19 @@ Record producer bytes, consumer external KV, transport errors, proposal and
 acceptance counts separately from request scores. Count the short smoke and
 the full 32-task evaluation independently.
 
+On 0.36 replay the actual DSpark loader with out-of-order WKV rows and scales.
+Keep explicit CT targets and ignores. For a synthetic context projection, check
+all draft WKV schemes before stacking. Never make missing scales optional.
+Test PCP with and without KV transfer. Only the selected Layer Split producer
+may use the per-layer owner protocol. Exercise mapped allocation failure and
+require successful host registration, UVA checks and release on the fallback.
+Run the Engram replay with the checkout ahead of installed wheels in the import
+path. A CPU replay cannot attest physical pinning or RDMA.
+
+For greedy discrepancies compare the same local input with the prefill split
+at the proxy boundary. Record the first divergent token and both log
+probabilities. Keep the unsplit baseline and report ties separately.
+
 Exercise set_attn against the installed DFlash signature including kernel
 block sizes. Check transfer polling and divergent hybrid hits on both
 connector roles. Use the request protocol until layerwise transfers have

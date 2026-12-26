@@ -105,8 +105,32 @@ class HcuV41PcpDecoderLayer(native.DeepseekV4DecoderLayer):
     __init__ = _DECODER_INIT
 
 
-_BACKBONE_INIT = _constructor(_BACKBONE_NATIVE, _REVIEWED[1],
-                              {'DeepseekV4DecoderLayer': HcuV41PcpDecoderLayer})
+def _validate_backbone_pcp(config):
+    """Use the owner-aware protocol only for a selected Layer Split producer."""
+    from ..layer_split_config import layer_split_enabled
+
+    if not layer_split_enabled(config) or config.kv_transfer_config is None:
+        return native._validate_pcp_config(config)
+    from ..mooncake_layer_split import validate_config as validate_transfer
+
+    if not validate_config(config):
+        raise ValueError("Layer Split PD requires an active PCP model")
+    validate_transfer(config)
+    if (config.parallel_config.use_ubatching
+            or config.kernel_config.moe_backend == "aiter_mega_moe"):
+        raise ValueError("Layer Split PD does not support microbatching or MegaMoE")
+
+
+def _pcp_backbone(decoder):
+    # Native 0.36 disallows KV transfer on its replicated PCP implementation.
+    # Only the private constructor has per-layer KV owners and DSpark handoff.
+    return _constructor(_BACKBONE_NATIVE, _REVIEWED[1], {
+        'DeepseekV4DecoderLayer': decoder,
+        '_validate_pcp_config': _validate_backbone_pcp,
+    })
+
+
+_BACKBONE_INIT = _pcp_backbone(HcuV41PcpDecoderLayer)
 
 
 _REPLAY_NATIVE = native.DeepseekV4Model._decoder_replay_supported
@@ -472,8 +496,7 @@ class HcuV41Fp4DecoderLayer(native.DeepseekV4DecoderLayer):
             return super().write_kv(*args, **kwargs)
 
 
-_FP4_BACKBONE_INIT = _constructor(_BACKBONE_NATIVE, _REVIEWED[1],
-                                 {'DeepseekV4DecoderLayer': HcuV41Fp4DecoderLayer})
+_FP4_BACKBONE_INIT = _pcp_backbone(HcuV41Fp4DecoderLayer)
 
 
 class HcuV41Fp4Backbone(HcuV41PcpBackbone):

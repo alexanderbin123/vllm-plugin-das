@@ -11,5 +11,6 @@ export CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES=
 export HCU_ADAPTER_HOST=none VLLM_PLUGINS=__disabled__ VLLM_TARGET_DEVICE=cpu
 export VLLM_NO_USAGE_STATS=1 PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 export VLLM_TARGET_ROOT="${engram_core}"
-export PYTHONPATH="${engram_core}:${engram_adapter}:${engram_repo}/adapter_extension/src"
+# The Core root may be site-packages containing an earlier Plugin wheel.
+export PYTHONPATH="${engram_repo}/adapter_extension/src:${engram_adapter}:${engram_core}"
 "${VLLM_TEST_PYTHON}" -B "${engram_repo}/tests/vllm036/replay_v41_pcp_engram.py" "${engram_output}/report.json" 2>&1 | tee "${engram_output}/replay.log"

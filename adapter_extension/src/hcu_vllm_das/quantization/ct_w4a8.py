@@ -104,10 +104,36 @@ class HcuDSV41CTW4A8Config(CompressedTensorsConfig):
         result.engram_embed_int4 = embed == "int4"
         return result
 
+    def _context_wkv_prefix(self, layer, prefix):
+        """Use the draft WKV scheme for Core's synthetic stacked projection."""
+        from vllm.model_executor.layers.quantization.compressed_tensors.utils import (
+            should_ignore_layer,
+        )
+
+        if should_ignore_layer(
+            prefix, ignore=self.ignore, fused_mapping=self.packed_modules_mapping
+        ) or self.get_scheme_dict(layer, prefix) is not None:
+            return prefix
+        config = get_current_vllm_config().model_config.hf_text_config
+        base = prefix.removesuffix("context_wkv_proj")
+        sources = [
+            f"{base}layers.{config.num_hidden_layers + i}.attn.wkv"
+            for i in range(len(layer.output_sizes))
+        ]
+        scheme = self.get_scheme_dict(layer, sources[0])
+        if any(self.get_scheme_dict(layer, name) != scheme for name in sources[1:]):
+            raise ValueError("DSpark context WKV shards require the same CT scheme")
+        return sources[0] if scheme is not None else prefix
+
     def get_quant_method(self, layer, prefix):
         from hcu_vllm_das.ct_w4a8_activation import check_health
         check_health()
         if not isinstance(layer,RoutedExperts):
+            if isinstance(layer, LinearBase) and prefix.rsplit(".", 1)[-1] == "context_wkv_proj":
+                from vllm.model_executor.layers.linear import MergedColumnParallelLinear
+
+                if isinstance(layer, MergedColumnParallelLinear):
+                    prefix = self._context_wkv_prefix(layer, prefix)
             method=super().get_quant_method(layer,prefix)
             if isinstance(layer,LinearBase) and isinstance(method,CompressedTensorsLinearMethod) and isinstance(layer.scheme,CompressedTensorsW8A8Fp8):
                 HcuDSV41ChannelFP8LinearMethod = _adapter_module('channel_fp8_empty_linear').HcuDSV41ChannelFP8LinearMethod

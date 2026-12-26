@@ -13,10 +13,11 @@ import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace as NS
-from unittest.mock import patch
+from unittest import TestCase
+from unittest.mock import Mock, patch
 import torch
 from vllm.models.deepseek_v41.common import engram as native
-from vllm.models.deepseek_v41.amd import model
+from vllm.models.deepseek_v41.amd import engram as rocm_engram, model
 from hcu_vllm_das import v41_pcp
 from hcu_vllm_das.models import v41_pcp as model_bridge
 def cfg(width=8):
@@ -96,6 +97,11 @@ def configure(stack,c,rank=0,tp_size=1):
     stack.enter_context(patch.object(native,'get_engram_dp_size',return_value=1))
     stack.enter_context(patch.object(native,'is_uva_available',return_value=True))
     stack.enter_context(patch.object(native,'get_tensor_model_parallel_world_size',return_value=tp_size))
+    # v0.36 RocmEngram builds the gate separately. Follow the embedding's
+    # TP1/TP2 replay and select the non-CDNA gate used by HCU.
+    stack.enter_context(patch.object(rocm_engram, 'get_tensor_model_parallel_world_size',
+                                     lambda: native.get_tensor_model_parallel_world_size()))
+    stack.enter_context(patch.object(rocm_engram, 'get_cdna_version', return_value=0))
     stack.enter_context(patch.object(prod,'get_tensor_model_parallel_rank',return_value=0))
     stack.enter_context(patch.object(host,'runtime',return_value=hip))
     stack.enter_context(patch.object(torch.Tensor,'is_pinned',return_value=True))
@@ -109,7 +115,8 @@ class Projection(torch.nn.Module):
 def layer(layout):
     return prod.HcuV41PcpEngram(NS(hidden_size=4,hc_mult=2,rms_norm_eps=1e-6),None,layout,0,False,'model.layers.1.engram')
 def layout_for(sizes):
-    return NS(max_ngram_size=2,n_heads=len(sizes),head_dim=32,num_embeddings=(sum(sizes),),primes=((tuple(sizes),),))
+    return NS(max_ngram_size=2,n_heads=len(sizes),head_dim=32,packed_fp4=False,
+              num_embeddings=(sum(sizes),),primes=((tuple(sizes),),))
 
 def admission_and_constructor():
     require();c=config();c.model_config.hf_config.engram_layer_ids=[1]
@@ -123,8 +130,8 @@ def admission_and_constructor():
         assert obj.embed_tokens.weight.shape==(6,32)
         assert obj.embed_tokens.weight_scale_inv.shape==(6,1)
         assert len(hip.mapped)==1 and not hip.registered
-        assert model_bridge._DECODER_INIT.__globals__['Engram'] is prod.HcuV41PcpEngram
-        assert model.DeepseekV4DecoderLayer.__init__.__globals__['Engram'] is native.Engram
+        assert model_bridge._DECODER_INIT.__globals__['RocmEngram'] is prod.HcuV41PcpEngram
+        assert model.DeepseekV4DecoderLayer.__init__.__globals__['RocmEngram'] is rocm_engram.RocmEngram
         clone=prod.HcuV41PcpEngram._create_embedding
         assert clone.__code__ is native.Engram._create_embedding.__code__
         assert clone.__globals__['ParallelEngramEmbedding'] is prod.HcuV41PcpEmbedding
@@ -258,6 +265,60 @@ def host_lifetime():
         table.weight=torch.nn.Parameter(torch.zeros_like(table.weight),requires_grad=False)
         reject(table._storage)
 
+
+def mapped_oom_registration():
+    # Double HIP at the ABI boundary. Keep the real mmap, pinned/UVA checks
+    # and Torch view lifetime on the registration path.
+    hip = host._HipRuntime.__new__(host._HipRuntime)
+    hip._allocate = Mock(return_value=2)
+    hip._register = Mock(return_value=0)
+    hip._unregister = Mock(return_value=0)
+    hip._free = Mock(return_value=0)
+    hip.device_pointer = Mock(side_effect=lambda pointer: pointer)
+    nbytes = mmap.PAGESIZE + 32
+    raises = TestCase().assertRaisesRegex
+    with (patch.object(host, 'runtime', return_value=hip),
+          patch.object(torch.Tensor, 'is_pinned', return_value=True)):
+        storage = host.allocate_mapped(nbytes)
+        pointer = storage.data_ptr()
+        assert storage.numel() == nbytes
+        hip._register.assert_called_once_with(pointer, nbytes, 2)
+        hip.device_pointer.assert_called_once_with(pointer)
+        view = storage[-32:]
+        del storage
+        gc.collect()
+        hip._unregister.assert_not_called()
+        del view
+        gc.collect()
+        hip._unregister.assert_called_once_with(pointer)
+
+        # Failure to pin or register must never expose pageable memory.
+        hip._unregister.reset_mock()
+        with (patch.object(torch.Tensor, 'is_pinned', return_value=False),
+              raises(RuntimeError, 'registered Engram memory as pinned')):
+            host.allocate_mapped(nbytes)
+        hip._unregister.assert_called_once_with(hip._register.call_args.args[0])
+        hip._unregister.reset_mock()
+        hip._register.return_value = 17
+        with raises(RuntimeError, 'hipHostRegister failed: code=17'):
+            host.allocate_mapped(nbytes)
+        hip._unregister.assert_not_called()
+
+        # Retry only an unambiguous OOM with a null output address.
+        hip._register.reset_mock()
+        backing = ctypes.create_string_buffer(nbytes)
+        for code, address in ((0, None), (17, None), (2, ctypes.addressof(backing))):
+            def fail_allocation(out, size, flags, *, address=address, code=code):
+                ctypes.cast(out, ctypes.POINTER(ctypes.c_void_p))[0] = address
+                return code
+
+            hip._allocate = fail_allocation
+            with raises(RuntimeError, f'hipHostMalloc failed: code={code}, bytes={nbytes}'):
+                host.allocate_mapped(nbytes)
+        hip._register.assert_not_called()
+        hip._free.assert_not_called()
+
+
 def cleanup_preserves_validation_error():
     cases = (
         (host.allocate_mapped, 'free', 'hipHostFree',
@@ -295,6 +356,7 @@ for name, fn in (
     ('real_Engram_constructor_forward_and_admission', admission_and_constructor),
     ('seeded_rank_gather_loader_200x8', seeded_gather_200),
     ('host_lifetime_and_rollback', host_lifetime),
+    ('mapped_oom_registration', mapped_oom_registration),
     ('cleanup_preserves_validation_error', cleanup_preserves_validation_error),
 ):
     case(name, fn)

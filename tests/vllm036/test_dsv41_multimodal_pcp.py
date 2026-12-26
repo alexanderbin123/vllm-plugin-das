@@ -238,6 +238,55 @@ def test_mooncake_producer_keeps_pcp4(config):
     assert split_config(config) == (4, (0, 2))
 
 
+def test_split_producer_uses_its_own_pcp_and_transfer_validation(config, monkeypatch):
+    from hcu_vllm_das import mooncake_layer_split as transfer
+    from hcu_vllm_das.models import v41_pcp as model
+
+    events = []
+    monkeypatch.setattr(model.native, "_validate_pcp_config", lambda c: events.append("core"))
+    monkeypatch.setattr(model, "validate_config", lambda c: events.append("pcp") or True)
+    monkeypatch.setattr(transfer, "validate_config", lambda c: events.append("kv"))
+    config.parallel_config.use_ubatching = False
+    config.kv_transfer_config = NS(kv_role="kv_producer")
+    for init in (model._BACKBONE_INIT, model._FP4_BACKBONE_INIT):
+        validate = init.__globals__["_validate_pcp_config"]
+        config.additional_config.clear()
+        validate(config)
+        config.additional_config["hcu_layer_split"] = {"enabled": True}
+        validate(config)
+        assert events == ["core", "pcp", "kv"]
+        events.clear()
+    config.parallel_config.use_ubatching = True
+    with pytest.raises(ValueError, match="microbatching"):
+        validate(config)
+    config.parallel_config.use_ubatching = False
+    config.kernel_config.moe_backend = "aiter_mega_moe"
+    with pytest.raises(ValueError, match="MegaMoE"):
+        validate(config)
+    config.kv_transfer_config = None
+    validate(config)
+    assert events[-1] == "core"
+
+
+@pytest.mark.parametrize("code", [1, 2, 3])
+def test_private_engram_only_retries_mapped_oom(monkeypatch, code):
+    from hcu_vllm_das import engram_host as host
+
+    hip = host._HipRuntime.__new__(host._HipRuntime)
+    hip._allocate = lambda ptr, size, flags: code
+    monkeypatch.setattr(host, "runtime", lambda: hip)
+    sizes = []
+    pinned = object()
+    monkeypatch.setattr(host, "allocate_registered", lambda size: sizes.append(size) or pinned)
+    if code == 2:
+        assert host.allocate_mapped(4096) is pinned
+        assert sizes == [4096]
+    else:
+        with pytest.raises(RuntimeError, match=f"code={code}"):
+            host.allocate_mapped(4096)
+        assert not sizes
+
+
 def test_multimodal_pcp_only_relaxes_the_upstream_mm_guard(monkeypatch):
     from vllm.v1.worker.gpu.pcp_manager import PCPManager
 
