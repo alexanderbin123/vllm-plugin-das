@@ -71,6 +71,16 @@ same model release. Record the indexer and graph mode selected by each device.
 Treat graph capture and replay as separate observations. Keep the HCU-specific
 RDMA libraries when moving newly built wheels across nodes.
 
+On gfx936, test the default delayed mHC dispatch before trying an AITER
+override. Check the resolved breakable flag on the decoder, including when
+the environment is unset. The V4.1 FP8 reference indexer needs a break for
+host metadata. Expect PIECEWISE on that path and keep explicit graph modes
+and MXFP4 decisions intact. Check runtime dispatches in an isolated log window
+using the paired Adapter's EvalScope options `--graph-logs decode.before
+decode.after --expected-graph-mode PIECEWISE`. Count the target dispatches
+and DSpark proposals separately. The FULL bridge installation message alone
+cannot establish draft graph replay.
+
 On 0.36 replay the actual DSpark loader with out-of-order WKV rows and scales.
 Keep explicit CT targets and ignores. For a synthetic context projection, check
 all draft WKV schemes before stacking. Never make missing scales optional.
