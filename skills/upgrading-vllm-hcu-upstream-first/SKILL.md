@@ -326,6 +326,8 @@ Start with the pinned upstream tree. Check imports, renamed symbols, dispatch si
 
 Record the baseline and the new run separately for source, portable, device and device-gfx938. Use independent environments and checkouts when overlapping tiers because the installed tiers rebuild the package. Preserve failure details even if a later phase cannot collect. Run each failed node after repair and repeat the full tier before reporting success.
 
+For V4.1 CT W4A8, resolve MegaMoE through `native_w4a8_provider()` and expert projections through `ct_w4a8_runtime.get_ops()`. Check the installed `deepgemm.mega` ABI and the tiled gate/up scales separately from standalone HIPC projections. The contiguous GEMM requires 128-row expert tiles and `hipc_channel_scale`. Keep the original channel scales for MegaMoE, which applies its own conversion.
+
 Check collection as well as execution. Every test module under `tests/vllm036/gfx936` or `gfx938` needs a hardware marker and must appear once in its own device tier. Run `python -m unittest discover -s tests/ci -p test_v036_gpu_classification.py` and inspect `python -I tools/run_v036_ci.py --tier device-gfx938 --list`. Repeat with `DSV41_W4A8_CHECKPOINT` set to the verified checkpoint directory for real projection coverage. Track W4A8 staging, LightOP expert projections, HY4 gated output and full-model MegaMoE separately. A DeepGEMM service run alone cannot establish MegaMoE coverage.
 
 Cross-check Python and Rust using matching weights, backend, prompt IDs and decoding parameters. Verify the actual frontend, HTTP response, model identity and output quality. Record skipped devices, per-case failures and command lines in the existing two PRs. A successful arithmetic response alone does not qualify a model.

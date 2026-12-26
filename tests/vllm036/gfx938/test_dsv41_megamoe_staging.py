@@ -49,22 +49,41 @@ def test_staging_writes_only_active_rows(contiguous):
         assert torch.all(actual[rows] == -7)
 
 
+def test_native_megamoe_gate_up_layout():
+    import torch
+    from hcu_vllm_das.moe.dsv41_w4a8_megamoe import native_w4a8_provider
+
+    mega = native_w4a8_provider()
+    scales = torch.arange(2 * 4608, device="cuda", dtype=torch.float32).view(2, 4608)
+    tiled = mega.tile256_gate_up(scales).view(2, 9, 512)
+    for part in (0, 1):
+        torch.testing.assert_close(
+            tiled[:, :, part * 256:(part + 1) * 256].reshape(2, -1),
+            scales[:, part * 2304:(part + 1) * 2304], rtol=0, atol=0,
+        )
+
+
 def test_standalone_expert_projections_with_lightop():
     import torch
+    from hcu_vllm_das.moe.ct_w4a8_runtime import get_ops, validate_ops
     from hcu_vllm_das.moe.dsv41_w4a8_megamoe import pack_ct_hipc
-    from lightop import fuse_silu_mul_clamp_quant_ep
+    from hcu_vllm_das.quantization.ct_w4a8_weights import hipc_channel_scale
     from lightop.quant import per_token_quant_int8
-    grouped_gemm = pytest.importorskip("megamoe.w4a8").grouped_gemm
+
+    ops = get_ops()
+    validate_ops(ops, "deepep_high_throughput", 10.)
+    validate_ops(ops, "deepep_low_latency", 10.)
 
     device = "cuda"
-    rows, h, i = 64, 5120, 2304
+    # The local contiguous HIPC kernel schedules whole 128-row expert tiles.
+    rows, h, i = 128, 5120, 2304
     expert_ids = torch.zeros(rows, dtype=torch.int32, device=device)
 
     def packed_projection(n, k, first_weight, scale):
         # CT offset-binary 0x88888888 represents eight zeros. Only K=0 contributes.
         words = torch.full((1, n, k // 8), -2004318072, device=device, dtype=torch.int32)
         words[:, :, 0] += first_weight
-        return pack_ct_hipc(words), scale.contiguous()
+        return pack_ct_hipc(words), hipc_channel_scale(scale.unsqueeze(-1))
 
     x = torch.zeros(rows, h, device=device, dtype=torch.bfloat16)
     x[:, 0] = torch.arange(rows, device=device) % 17
@@ -76,11 +95,11 @@ def test_standalone_expert_projections_with_lightop():
     l2 = packed_projection(h, i, -2, down_scale)
 
     gate_up = x.new_empty(rows, 2 * i)
-    grouped_gemm(per_token_quant_int8(x), l1, gate_up, expert_ids)
+    ops.gemm_contiguous(per_token_quant_int8(x), l1, gate_up, expert_ids)
     mask = torch.tensor([rows], dtype=torch.int32, device=device)
-    act, sf = fuse_silu_mul_clamp_quant_ep(gate_up.unsqueeze(0), 10., mask, expect_m=rows)
+    act, sf = ops.clamp_quant_ep(gate_up.unsqueeze(0), 10., mask, expect_m=rows)
     y = torch.empty_like(x)
-    grouped_gemm((act[0], sf[0]), l2, y, expert_ids)
+    ops.gemm_contiguous((act[0], sf[0]), l2, y, expert_ids)
 
     gate = (2 * x[:, :1]).clamp(max=10)
     up = x[:, :1].clamp(-10, 10)
