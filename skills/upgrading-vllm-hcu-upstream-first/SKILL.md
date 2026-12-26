@@ -38,6 +38,22 @@ reasoning, multimodal inputs and the producer's single-token budget. Preserve
 the external owned stream test when that separate proxy is supplied. A mocked
 HTTP transport does not attest the HCU or RDMA data path.
 
+For DeepSeek V4.1 Layer Split PD, compare the actual tensor dtypes and sources
+on both hosts, including wo_a and the Markov head. Matching directory names
+and config files can hide different BF16 overrides. Use the same verified
+checkpoint and DSpark width at both ends. Check the V2 producer's eager draft,
+the consumer's actual graph mode, hybrid cache ownership and draft context.
+Record producer bytes, consumer external KV, transport errors, proposal and
+acceptance counts separately from request scores. Count the short smoke and
+the full 32-task evaluation independently.
+
+Exercise set_attn against the installed DFlash signature including kernel
+block sizes. Check transfer polling and divergent hybrid hits on both
+connector roles. Use the request protocol until layerwise transfers have
+their own implementation. Include test_prefill_gather.py in targeted checks
+when touching shared attention helpers. Collect it with vLLM imports blocked
+and also run both strided layouts in the full portable suite.
+
 For standard Hy4 CT, test PCP8 EP8 HT prefill and DP8 EP8 LL DFly5 decode
 as two separate eight-card nodes. Keep the legacy 16-rank checks. Exercise
 N-1 prompt replay on a block boundary, compare against local decode and

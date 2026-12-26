@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """DSpark group-derived buffer geometry and admission contracts."""
 from types import SimpleNamespace as NS
-from unittest.mock import Mock
+from unittest.mock import Mock, create_autospec
 
 import pytest
 from hcu_vllm_das import dspark_graph, dspark_ll
@@ -27,6 +27,39 @@ def test_graph_policy_uses_dp_membership(width):
     cfg.speculative_config.target_parallel_config = cfg.parallel_config
     cfg.parallel_config = NS()
     assert dspark_graph.native_decode_dspark(cfg)
+
+
+@pytest.mark.parametrize("owned", [False, True])
+def test_dspark_set_attn_forwards_core_kernel_block_sizes(owned):
+    import torch
+    from vllm.v1.attention.backends.utils import PAD_SLOT_ID
+    from vllm.v1.worker.gpu.spec_decode.dflash.speculator import DFlashSpeculator
+
+    native = create_autospec(DFlashSpeculator.set_attn)
+
+    class Draft:
+        def __init__(self, vllm_config, device):
+            pass
+
+        set_attn = native
+
+    dspark_graph._patch_draft_buffers(Draft)
+    draft = Draft.__new__(Draft)
+    slots = torch.zeros((2, 4), dtype=torch.int64)
+    tables = NS(slot_mappings=slots)
+    if owned:
+        draft._hcu_target_token_budget = 4
+        draft.max_num_tokens = 8
+    sizes = [32, 64]
+    args = (object(), object(), tables, object(), object(), sizes)
+    assert draft.set_attn(*args) is native.return_value
+    native.assert_called_once_with(draft, *args)
+    assert native.call_args.args[-1] is sizes
+    if owned:
+        assert tables.slot_mappings.shape == (2, 8)
+        assert (tables.slot_mappings == PAD_SLOT_ID).all()
+    else:
+        assert tables.slot_mappings is slots
 
 
 @pytest.mark.parametrize("field,value", [

@@ -431,8 +431,7 @@ def _patch_draft_buffers(cls) -> None:
             original_init(self, local, device)
 
     @functools.wraps(original_attn)
-    def set_attn(self, model_state, kv_cache_config, block_tables,
-                 target_input_buffers, target_attn_groups):
+    def set_attn(self, model_state, kv_cache_config, block_tables, *args, **kwargs):
         if hasattr(self, "_hcu_target_token_budget"):
             # This happens before graph capture. Keep the live native block
             # tables and their ownership; only enlarge the shared output rows.
@@ -444,8 +443,9 @@ def _patch_draft_buffers(cls) -> None:
                     (mappings.shape[0], self.max_num_tokens), PAD_SLOT_ID,
                     dtype=mappings.dtype, device=mappings.device,
                 )
+        # Core owns the remaining inputs, including 0.36's kernel_block_sizes.
         return original_attn(self, model_state, kv_cache_config, block_tables,
-                             target_input_buffers, target_attn_groups)
+                             *args, **kwargs)
 
     cls.__init__, cls.set_attn = initialize, set_attn
     setattr(cls, _BUFFER_MARKER, True)

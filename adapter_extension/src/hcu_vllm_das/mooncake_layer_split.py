@@ -2051,9 +2051,19 @@ class OwnerScheduler(core.MooncakeConnectorScheduler):
 class HcuLayerSplitMooncakeConnector(core.MooncakeConnector):
     def __init__(self, vllm_config, role, kv_cache_config):
         source_ids = validate_config(vllm_config)
-        KVConnectorBase_V1.__init__(self, vllm_config, role, kv_cache_config)
         transfer = vllm_config.kv_transfer_config
+        # The owner protocol supplies its own scheduler and worker. Initialize
+        # Core's polling and hybrid-hit capabilities without starting a second
+        # transport or accepting a layerwise session with no per-layer hooks.
+        self._layerwise = core._use_layerwise(transfer)
+        if self._layerwise:
+            raise ValueError('PCP Mooncake requires transfer_mode=request')
+        KVConnectorBase_V1.__init__(self, vllm_config, role, kv_cache_config)
         self.engine_id = transfer.engine_id
+        self._pulls_mamba_state = transfer.kv_role == 'kv_consumer' and any(
+            issubclass(group.manager_cls, core.MambaManager)
+            for group in kv_cache_config.transfer_groups
+        )
         self._l3_options = StoreOptions.from_transfer(transfer)
         self._l3_layout = None
         if self._l3_options is not None:

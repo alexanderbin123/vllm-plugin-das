@@ -143,8 +143,37 @@ def test_pd_without_l3_runs_the_prefill_callback(role, width, split, monkeypatch
     monkeypatch.setattr(m, 'get_pcp_group', lambda: NS(rank_in_group=1))
     connector = m.HcuLayerSplitMooncakeConnector(cfg, m.KVConnectorRole.WORKER, plan)
 
+    assert connector.supports_transfer_polling
+    # Compressor rings have their own replay semantics and are not Mamba state.
+    assert not connector.supports_divergent_local_hybrid_hits
     run_prefill_callback(connector, NS(), NS(decoder_replay_layers=None), NS(attn_metadata={}))
     assert connector.connector_worker._l3_store is None
+
+
+@pytest.mark.parametrize('role', ['kv_producer', 'kv_consumer'])
+def test_owner_scheduler_uses_core_mamba_hit_policy(role):
+    cfg = config(1)
+    cfg.model_config.use_mla = True
+    cfg.kv_transfer_config = KVTransferConfig(
+        kv_connector=m.CONNECTOR, kv_connector_module_path=m.MODULE, kv_role=role)
+    plan = NS(transfer_groups=[NS(manager_cls=m.core.MambaManager)])
+    with patch.object(m, 'OwnerScheduler') as scheduler:
+        connector = m.HcuLayerSplitMooncakeConnector(cfg, m.KVConnectorRole.SCHEDULER, plan)
+    scheduler.assert_called_once_with(cfg, cfg.kv_transfer_config.engine_id, plan)
+    assert connector.supports_transfer_polling
+    assert connector.supports_divergent_local_hybrid_hits is (role == 'kv_consumer')
+
+
+@pytest.mark.parametrize('mode', ['layerwise', 'unknown'])
+def test_owner_connector_rejects_unsupported_transfer_mode_before_worker_start(mode):
+    cfg = config(4)
+    cfg.model_config.use_mla = True
+    cfg.kv_transfer_config = KVTransferConfig(
+        kv_connector=m.CONNECTOR, kv_connector_module_path=m.MODULE, kv_role='kv_producer',
+        kv_connector_extra_config={'transfer_mode': mode})
+    with patch.object(m, 'OwnerWorker') as worker, pytest.raises(ValueError, match='transfer_mode'):
+        m.HcuLayerSplitMooncakeConnector(cfg, m.KVConnectorRole.WORKER, NS())
+    worker.assert_not_called()
 
 
 @pytest.mark.parametrize(('producer', 'transfer_id', 'blocks', 'early'), [

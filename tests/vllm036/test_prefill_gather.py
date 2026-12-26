@@ -1,6 +1,5 @@
 """CPU contracts for public gather composition; device/Graph checks are separate."""
 from types import ModuleType, SimpleNamespace
-import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -11,15 +10,7 @@ import torch
 
 PLUGIN_SOURCE_ROOT = Path(__file__).resolve().parents[2] / 'adapter_extension/src'
 sys.path.insert(0, os.fspath(PLUGIN_SOURCE_ROOT))
-# Import this CPU helper independently of attention/__init__.py, which publishes
-# the actual Flash backend and requires the framework at module import time.
-_gather_spec = importlib.util.spec_from_file_location(
-    '_hcu_v036_prefill_gather_contract',
-    PLUGIN_SOURCE_ROOT / 'hcu_vllm_das/attention/prefill_gather.py',
-)
-gather = importlib.util.module_from_spec(_gather_spec)
-sys.modules[_gather_spec.name] = gather
-_gather_spec.loader.exec_module(gather)
+from hcu_vllm_das.attention import prefill_gather as gather
 from hcu_vllm_das.environment import (
     owns_prefill_compile_factor, prefill_gather_enabled,
     register_prefill_compile_factor,
