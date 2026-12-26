@@ -267,7 +267,7 @@ class HcuFlashAttentionImpl(AttentionImpl[FlashAttentionMetadata]):
             # sequence boundaries for both sides, without paging or KV writes.
             starts = attn_metadata.query_start_loc
             length = attn_metadata.max_query_len
-            _vendor_varlen_func()(
+            _run_vendor_varlen(
                 q=query[:tokens], k=key[:tokens], v=value[:tokens], out=output[:tokens],
                 cu_seqlens_q=starts, cu_seqlens_k=starts,
                 max_seqlen_q=length, max_seqlen_k=length,

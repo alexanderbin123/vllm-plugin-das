@@ -138,6 +138,28 @@ When the prompt supplies the opening reasoning marker (e.g. Step-5), also
 run the Adapter audit with --require-reasoning-content. Report structured
 content separately when upstream usage counts zero tokens. Keep the failed
 token check and do not convert characters to tokens.
+
+Check the installed FlashAttention API and the Plugin independently. A
+vendor varlen entry that reads a device scalar during graph capture fails
+even when eager results match. For encoder-only calls, exercise the shared
+dense helper with both BF16 and FP16, changing cumulative lengths and input
+tensors on each replay. Run `VLLM036_HCU_TEST=1 python -m pytest -q tests/vllm036/test_dense_varlen_hcu.py tests/vllm036/test_paged_attention_hcu.py`.
+Keep padded-page fallback evidence separate from contiguous vendor dispatch.
+Keep the raw Adapter vendor test result even when the Plugin passes.
+
+On v0.36 serve Step-5 with `--reasoning-parser step5 --tool-call-parser step5`.
+Only the stock lazy Step-5 alias to DeepSeek R1 needs the usage correction.
+Preserve upstream extraction and tool parsing. On upgrade, recheck whether
+Core already counts a prompt-supplied opener and retire the correction when
+it does. Keep registered parsers and the shared R1 class untouched. Run
+`python -I -m pytest -q tests/vllm036/test_step5_config_cpu.py -k reasoning`
+after installing the wheel. Test prompts with a terminal opening marker,
+its trailing newline, closed or missing markers, and generated openers.
+Compare streaming and non-streaming usage against output token IDs from the
+actual checkpoint. Check both the default path and a fresh process with
+`VLLM_HCU_USE_CUSTOM_OPS=0`. Require both `--require-thinking` and
+`--require-reasoning-content` on a new isolated 32-task run.
+
 Record the EvalScope version, checkpoint, sampling options and output budget.
 Run generated code in isolation. Keep no-thinking probes separate. Check the
 paired Adapter's tools.vllm_evalscope report and retry truncations with enough

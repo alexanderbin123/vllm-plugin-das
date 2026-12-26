@@ -1,6 +1,8 @@
 """Dense HCU FA2 capture and replay, shared by the two device tiers."""
 
 import os
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -8,6 +10,53 @@ from test_flash_attention_hcu import _make_impl, _reference_attention
 
 pytestmark = [pytest.mark.hcu, pytest.mark.skipif(
     os.getenv("VLLM036_HCU_TEST") != "1", reason="requires prepared HCU runtime")]
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
+@torch.inference_mode()
+def test_encoder_only_single_token_graph_replay(dtype):
+    """Capture one token per row, then change the bidirectional boundaries."""
+    from hcu_vllm_das.attention import paged_attention
+    from hcu_vllm_das.attention.flash_attn import HcuFlashAttentionImpl
+
+    torch.manual_seed(17)
+    impl = HcuFlashAttentionImpl(num_heads=4, head_size=128, scale=128 ** -0.5,
+                                 attn_type="encoder_only")
+    q, k, v = torch.randn(3, 2, 4, 128, device="cuda", dtype=dtype).unbind()
+    out = torch.full((3, 4, 128), -99, device=q.device, dtype=dtype)
+    starts = torch.tensor([0, 1, 2], device=q.device, dtype=torch.int32)
+    meta = SimpleNamespace(
+        num_actual_tokens=2, query_start_loc=starts, max_query_len=2, causal=False,
+        mm_prefix_query_range_tensor=None, rswa_prefix_lens=None, dcp_context_kv_lens=None,
+    )
+
+    def run():
+        return impl.forward(None, q, k, v, None, meta, out)
+
+    for _ in range(3):
+        run()
+    torch.cuda.synchronize()
+    graph = torch.cuda.CUDAGraph()
+    with patch.object(paged_attention, "run_dense_varlen",
+                      wraps=paged_attention.run_dense_varlen) as dense:
+        with torch.cuda.graph(graph):
+            result = run()
+    dense.assert_called_once()
+    assert result is out
+    for split in (1, 2, 0, 1):
+        starts[1].fill_(split)
+        for tensor in (q, k, v):
+            tensor.normal_()
+        graph.replay()
+        # Two singleton rows return V. With one empty row the other attends
+        # both tokens, including the future token at position 1.
+        if split == 1:
+            ref = v
+        else:
+            scores = torch.einsum("qhd,khd->qhk", q.float(), k.float()) * impl.scale
+            ref = torch.einsum("qhk,khd->qhd", scores.softmax(-1), v.float()).to(dtype)
+        torch.testing.assert_close(out[:2], ref, rtol=0.025, atol=0.005)
+        assert (out[2] == -99).all()
 
 
 @pytest.mark.parametrize("layout", ["LBHNC", "LBNHC"])

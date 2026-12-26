@@ -285,6 +285,8 @@ def make_impl(flash, **kwargs):
 
 
 def test_encoder_only_runs_bidirectional_varlen_without_kv_cache(monkeypatch):
+    from hcu_vllm_das.attention import paged_attention
+
     flash = load_flash_attention(monkeypatch)
     assert flash.HcuFlashAttentionBackend.supports_attn_type("encoder_only")
     impl = make_impl(flash, attn_type="encoder_only")
@@ -303,7 +305,11 @@ def test_encoder_only_runs_bidirectional_varlen_without_kv_cache(monkeypatch):
 
     monkeypatch.setattr(flash, "_vendor_varlen_func", lambda: varlen)
     impl.do_kv_cache_update(None, k, v, None, None)
-    assert impl.forward(None, q, k, v, None, meta, out) is out
+    with patch.object(paged_attention, "run_dense_varlen",
+                      wraps=paged_attention.run_dense_varlen) as dense:
+        assert impl.forward(None, q, k, v, None, meta, out) is out
+    dense.assert_called_once()
+    assert dense.call_args.args[0] is varlen
     assert len(calls) == 1
     call = calls[0]
     assert call["causal"] is False and call.get("block_table") is None

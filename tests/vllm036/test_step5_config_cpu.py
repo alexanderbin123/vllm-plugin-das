@@ -62,6 +62,10 @@ def _run(case):
         "partial-commit",
         "versions",
         "discovery",
+        "reasoning",
+        "reasoning-off",
+        "reasoning-foreign",
+        "reasoning-upstream",
         "spawn",
         "fork",
     ],
@@ -108,12 +112,74 @@ def _spawn_check(queue):
     queue.put(AutoConfig.for_model("step5_mtp").model_type)
 
 
+def _check_step5_reasoning(case):
+    from vllm.reasoning import ReasoningParserManager as parsers
+    from vllm.reasoning.deepseek_r1_reasoning_parser import DeepSeekR1ReasoningParser
+
+    os.environ["VLLM_HCU_USE_CUSTOM_OPS"] = "0" if case == "reasoning-off" else "1"
+    stock = parsers.lazy_parsers["step5"]
+    if case == "reasoning-foreign":
+
+        class OtherParser(DeepSeekR1ReasoningParser):
+            pass
+
+        parsers.register_module("step5", module=OtherParser)
+    if case == "reasoning-upstream":
+        parsers.register_lazy_module("step5", *parsers.lazy_parsers["step3p5"])
+    _activate()
+    if case == "reasoning-upstream":
+        assert parsers.lazy_parsers["step5"] == parsers.lazy_parsers["step3p5"]
+        return
+    cls = parsers.get_reasoning_parser("step5")
+    assert parsers.get_reasoning_parser("deepseek_r1") is DeepSeekR1ReasoningParser
+    if case != "reasoning":
+        assert parsers.lazy_parsers["step5"] == stock
+        expected = OtherParser if case == "reasoning-foreign" else DeepSeekR1ReasoningParser
+        assert cls is expected
+        return
+
+    assert cls.extract_reasoning is DeepSeekR1ReasoningParser.extract_reasoning
+    assert (cls.extract_reasoning_streaming
+            is DeepSeekR1ReasoningParser.extract_reasoning_streaming)
+
+    class Tokenizer:
+        def get_vocab(self):
+            return {"<think>": 10, "</think>": 11}
+
+        def decode(self, ids):
+            return "".join("\n" if i == 12 else "text" for i in ids)
+
+    parser = cls(Tokenizer())
+    output = (20, 21, 11, 22)
+    assert parser.count_reasoning_tokens(output) == 0  # No rendered prompt.
+    parser.set_prompt_token_ids([10, 11, 20, 10, 12])
+    assert parser.extract_reasoning("plan</think>answer", None) == ("plan", "answer")
+    delta = parser.extract_reasoning_streaming(
+        "", "plan</think>answer", "plan</think>answer", [], output, output
+    )
+    assert (delta.reasoning, delta.content) == ("plan", "answer")
+    # Streaming usage receives cumulative ids, including partial reasoning.
+    assert [parser.count_reasoning_tokens(output[:i]) for i in range(5)] == [0, 1, 2, 2, 2]
+    assert parser.count_reasoning_tokens([11, 22]) == 0
+    assert parser.count_reasoning_tokens([10, *output]) == 2
+    assert cls(Tokenizer()).count_reasoning_tokens(output) == 0
+    for prompt in ([], [10, 11, 12], [10, 20], [20]):
+        parser.set_prompt_token_ids([10])
+        assert parser.count_reasoning_tokens(output) == 2
+        parser.set_prompt_token_ids(prompt)
+        assert parser.count_reasoning_tokens(output) == 0
+        assert parser.count_reasoning_tokens([10, *output]) == 2
+
+
 def _scenario(case):
     before = set(sys.modules)
     from hcu_adapter.extensions import ExtensionCommitError, ExtensionContext
     from hcu_vllm_das import step5_activation as owner
 
     context = ExtensionContext("0.5.22", "0.36.0")
+    if case.startswith("reasoning"):
+        _check_step5_reasoning(case)
+        return
     if case == "discovery":
         spec = _entry_point().load()()
         assert spec.check_health is owner.check_health
