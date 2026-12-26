@@ -61,6 +61,17 @@ Record producer bytes, consumer external KV, transport errors, proposal and
 acceptance counts separately from request scores. Count the short smoke and
 the full 32-task evaluation independently.
 
+For a two-host PCP8 producer and DP8 consumer, validate with
+`--transfers-per-task 8 --expected-decode-engines 8 --draft-width 5` for
+DSpark5. Check for 256 transfers over 32 fresh tasks. Record the NIC deltas
+on both endpoints in bytes. The hardware counters also include protocol
+traffic. Preserve the first run when a task spends its entire budget thinking.
+Recheck the longest prompt and KV capacity on both hosts before increasing
+the context and generation budgets. Keep the original seed, sampling,
+concurrency and effort for that comparison. Report isolated decode graph
+dispatches separately from mixed probes, even if only FULL was dispatched.
+An exact P/D receipt and zero transfer errors do not establish accuracy.
+
 For gfx936 W4A8, retain the local SHCA builds of Mooncake and DeepEP.
 Scan both checkpoints inside their serving containers with the paired Adapter's
 `python -m tools.vllm_pd_checkpoint scan "$MODEL"`, then run
@@ -169,6 +180,19 @@ Keep the default reasoning-effort run and each supported override as separate
 32-task reports. Record any non-truncated wrong answers individually. Use the
 same sampling settings for Python and Rust comparisons and a separate parsed
 tool-call probe. Never silently combine the best answers from several runs.
+For GLM-4-32B-0414, retain the tokenizer's original template for the plain
+text baseline. Pair Core's `examples/tool_chat_template_hermes.jinja` with
+`--tool-call-parser hermes` for a separate tool run. Exercise auto, named
+and required calls, both with the default and with parallel calls disabled.
+Check the actual function name and typed arguments for each probe. Keep the
+raw template and the alternate template scores separate.
+
+When diagnosing a slow TP launch, time the interval between worker starts
+before interpreting the shard loader timing. Upstream 0.36 resolves NUMA
+binding before selecting concurrent spawn. Keep automatic binding for the
+baseline and record both the resolved binding and the worker start method.
+Do not credit a change in worker launch time to safetensors prefetch.
+
 For IPC, disable fallback in the test, verify tensor references on every rank
 and exercise the preloaded service with a real workload. Verify sibling exit
 on both healthy and unresponsive workers within the upstream timeout.
