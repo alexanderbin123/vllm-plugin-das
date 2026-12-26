@@ -2,14 +2,19 @@
 """Compare fused HY4 gated INT8 output against the separate HCU operations."""
 
 import pytest
-import torch
+
+pytestmark = [pytest.mark.hcu, pytest.mark.gfx938]
 
 
 @pytest.mark.parametrize("rows", [1, 384])
 def test_elementwise_gate_quantization_matches_existing_int8_consumer(rows):
-    if (torch.version.hip is None or not torch.cuda.is_available()
-            or not torch.cuda.get_device_properties(0).gcnArchName.startswith("gfx938")):
+    import torch
+
+    if not torch.version.hip or not torch.cuda.is_available():
         pytest.skip("requires gfx938")
+    arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName
+    if arch.split(":", 1)[0] != "gfx938":
+        pytest.skip(f"requires gfx938, got {arch}")
     from hcu_vllm_das.models.hy4_standard.gated_output import quantize_gated_output
 
     lightop = pytest.importorskip("lightop.quant")

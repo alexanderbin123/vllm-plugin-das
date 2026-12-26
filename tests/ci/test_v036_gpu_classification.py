@@ -10,6 +10,21 @@ spec.loader.exec_module(runner)
 
 
 class HardwareClassificationTests(unittest.TestCase):
+    def test_architecture_test_files_reach_only_their_device_tier(self):
+        # An unmarked file under gfx*/ misses both the hardware marker filter
+        # and portable's non-recursive discovery. Include external-input files
+        # before selected_files filters them according to the environment.
+        tiers = {tier: runner.test_files(tier)
+                 for tier in ('source', 'portable', *runner.DEVICE_TIERS)}
+        for arch, target in (('gfx936', 'device'), ('gfx938', 'device-gfx938')):
+            for path in sorted((ROOT / 'tests/vllm036' / arch).glob('test_*.py')):
+                name = path.relative_to(ROOT).as_posix()
+                with self.subTest(path=name):
+                    self.assertEqual(tiers[target].count(name), 1)
+                    for tier, files in tiers.items():
+                        if tier != target:
+                            self.assertNotIn(name, files)
+
     def test_deepseek_channel_fp8_runs_only_on_gfx938(self):
         name = 'tests/vllm036/gfx938/test_deepseek_v3_channel_fp8_hcu.py'
         self.assertIn(name, runner.test_files('device-gfx938'))

@@ -2,14 +2,26 @@
 from types import SimpleNamespace
 
 import pytest
-import torch
 
-from hcu_vllm_das.moe.dsv41_w4a8_megamoe import stage_ct_w4a8
+pytestmark = [pytest.mark.hcu, pytest.mark.gfx938]
 
 
-@pytest.mark.skipif(not torch.cuda.is_available() or not torch.version.hip, reason="HCU required")
+@pytest.fixture(scope="module", autouse=True)
+def require_gfx938():
+    import torch
+
+    if not torch.version.hip or not torch.cuda.is_available():
+        pytest.skip("requires gfx938")
+    arch = torch.cuda.get_device_properties(torch.cuda.current_device()).gcnArchName
+    if arch.split(":", 1)[0] != "gfx938":
+        pytest.skip(f"requires gfx938, got {arch}")
+
+
 @pytest.mark.parametrize("contiguous", [False, True])
 def test_staging_writes_only_active_rows(contiguous):
+    import torch
+    from hcu_vllm_das.moe.dsv41_w4a8_megamoe import stage_ct_w4a8
+
     rows, hidden, topk = 17, 5120, 6
     device = "cuda"
     x = torch.randn((rows, hidden), dtype=torch.bfloat16, device=device)
@@ -37,8 +49,8 @@ def test_staging_writes_only_active_rows(contiguous):
         assert torch.all(actual[rows] == -7)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available() or not torch.version.hip, reason="HCU required")
 def test_standalone_expert_projections_with_lightop():
+    import torch
     from hcu_vllm_das.moe.dsv41_w4a8_megamoe import pack_ct_hipc
     from lightop import fuse_silu_mul_clamp_quant_ep
     from lightop.quant import per_token_quant_int8
