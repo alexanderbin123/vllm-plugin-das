@@ -180,6 +180,14 @@ Keep native prefill metadata, typed token writes and compressor projections on
 rollback and native model ownership separately. Classify gfx938-only tests in
 both the marker and runner selection, and reject skipped device results.
 
+Keep the dense FA2 replay matrix in both device tiers. Test single-token Q
+and K independently, BF16 and FP16, both cache layouts and changed lengths
+at constant token count. Compare fresh outputs with an FP32 reference. The
+DTK 2.8.4 workaround belongs only in the shared dense inference call. Leave
+public eager dispatch, other wheels and paged decode unchanged. Recheck the
+original vendor API separately when upgrading DTK and remove the workaround
+once its wrapper captures both one-token cases without a host read.
+
 For local FlashMLA check both the fused MSA entry and the split page expansion
 plus sparse prefill path. Verify changed page tables and prefix bounds in captured
 DeepGEMM H16 calls. A module named paged_mqa_logits may expose only

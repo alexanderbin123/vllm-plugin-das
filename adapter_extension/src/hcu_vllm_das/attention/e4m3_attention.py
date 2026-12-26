@@ -12,6 +12,8 @@ from typing import Any
 
 import torch
 
+from hcu_vllm_das.attention.dense_varlen import run_dense_varlen
+
 # Target the combined FP8 gathers and BF16/FP16 conversions. A single
 # context can exceed this target, but batch size must never multiply it.
 _PREFILL_SCRATCH_TARGET_BYTES = 64 * 1024**2
@@ -23,35 +25,6 @@ _VARLEN_KV_TILE = 256
 
 def _padded_max_k(max_k: int) -> int:
     return ((max_k + _VARLEN_KV_TILE - 1) // _VARLEN_KV_TILE) * _VARLEN_KV_TILE
-
-
-def _captured_varlen(arguments):
-    """Run the installed inference ABI without the wrapper's device-to-host read.
-
-    DTK 2.8.4 tries to narrow max_seqlen_q to one via torch.diff(...).all().item().
-    During capture the Core bounds must stay valid for later replay lengths.
-    This is only for already gathered, dense KV with zero dropout.
-    """
-    from flash_attn.flash_attn_interface import _flash_attn_varlen_forward
-
-    q = arguments["q"]
-    if (arguments.get("dropout_p", 0) or arguments.get("q_v") is not None
-            or arguments.get("cp_world_size", 1) != 1
-            or arguments.get("block_table") is not None):
-        raise ValueError("captured HCU varlen requires local dense inference")
-    scale = arguments.get("softmax_scale")
-    left, right = arguments.get("window_size") or (-1, -1)
-    out, lse, mask, _ = _flash_attn_varlen_forward(
-        q, arguments["k"], arguments["v"], arguments["cu_seqlens_q"],
-        arguments["cu_seqlens_k"], arguments["max_seqlen_q"],
-        arguments["max_seqlen_k"], 0.0, q.shape[-1] ** -0.5 if scale is None else scale,
-        arguments.get("causal", False), left, right, arguments.get("softcap", 0.0),
-        arguments.get("alibi_slopes"), False,
-        q_descale=arguments.get("q_descale"), k_descale=arguments.get("k_descale"),
-        v_descale=arguments.get("v_descale"), s_aux=arguments.get("s_aux"),
-        out=arguments["out"],
-    )
-    return (out, lse, mask) if arguments.get("return_attn_probs") else out
 
 
 def _prefill_chunk(vendor: Callable[..., Any], kwargs: dict[str, Any]) -> Any:
@@ -88,14 +61,7 @@ def _prefill_chunk(vendor: Callable[..., Any], kwargs: dict[str, Any]) -> Any:
     wants_lse = arguments.pop("return_softmax_lse", False)
     if wants_lse:
         arguments["return_attn_probs"] = True
-    # The public API remains the default. Only these shapes trigger the
-    # synchronizing shortcut in the local dense attention wrapper.
-    if (query.shape[0] == batch or capacity == batch) and query.is_cuda and (
-        torch.cuda.is_current_stream_capturing()
-    ):
-        result = _captured_varlen(arguments)
-    else:
-        result = vendor(**arguments)
+    result = run_dense_varlen(vendor, arguments)
     produced = result[0] if isinstance(result, tuple) else result
     if produced.data_ptr() != output.data_ptr():
         output.copy_(produced)

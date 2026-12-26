@@ -18,6 +18,7 @@ from typing import Any
 
 import torch
 
+from hcu_vllm_das.attention.dense_varlen import run_dense_varlen
 from hcu_vllm_das.attention.oversized_pa import (
     exceeds_vendor_int32_span,
     run_stride_aware_paged_attention,
@@ -70,7 +71,7 @@ def _unsupported_fp8_direct_decode(arguments: dict[str, Any]) -> bool:
 
 def run_paged_attention(vendor: Callable[..., Any], kwargs: dict[str, Any]) -> Any:
     if kwargs.get("block_table") is None:
-        return vendor(**kwargs)
+        return run_dense_varlen(vendor, kwargs)
     max_q = kwargs.get("max_seqlen_q")
     if max_q != 1:
         # The vendor's 64-token E5M2 gather promotes Q/K/V to BF16 but

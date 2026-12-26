@@ -125,16 +125,20 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(tier=tier):
                 self.assertTrue(expected.issubset(test_files(tier)))
 
-    def test_paged_attention_runs_on_both_devices_and_units_stay_portable(self):
+    def test_attention_runs_on_both_devices_and_units_stay_portable(self):
         sys.path.insert(0, str(ROOT / 'tools'))
         from run_v036_ci import test_files
-        device = 'tests/vllm036/test_paged_attention_hcu.py'
+        devices = ('tests/vllm036/test_paged_attention_hcu.py',
+                   'tests/vllm036/test_dense_varlen_hcu.py')
         unit = 'tests/vllm036/test_paged_attention.py'
         for tier in ('device', 'device-gfx938'):
-            self.assertIn(device, test_files(tier))
+            files = test_files(tier)
+            for device in devices:
+                self.assertEqual(files.count(device), 1)
             self.assertNotIn(unit, test_files(tier))
         self.assertIn(unit, test_files('portable'))
-        self.assertNotIn(device, test_files('portable'))
+        for device in devices:
+            self.assertNotIn(device, test_files('portable'))
 
     def test_qwen_cpu_and_device_contracts_reach_their_standard_tiers(self):
         sys.path.insert(0, str(ROOT / 'tools'))
